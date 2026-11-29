@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import time
 from unittest import mock
 
 import serial
@@ -164,6 +165,11 @@ class SpeedAndMovementTests(unittest.TestCase):
             f"RSP,2,{SESSION},1,ABORTED,1,TARGET_LIMIT_OPEN",
             f"STATE,2,{SESSION},nonce,1,IDLE,0,1,0,0,0,0,BENCH_NC_ENDPOINT",
         ])
+        original_readline = port.readline
+        def delayed_readline():
+            time.sleep(0.002)
+            return original_readline()
+        port.readline = delayed_readline
         console = BenchConsole(port, read_timeout=0.500, movement_timeout=2.0,
                                heartbeat_interval=0.001)
         with mock.patch("taptrack_motor_bench_console.secrets.token_hex", return_value="nonce"):

@@ -12,6 +12,7 @@ Use [DEPLOYMENT_PROCEDURE.md](DEPLOYMENT_PROCEDURE.md) for the version-controlle
 - The verified database is `/home/taptrack/tap-track/pi_service/nfc_events.sqlite3`. Keep the DB and any WAL/SHM sidecars outside releases.
 - The motor journal is `/var/lib/taptrack/motor-state.json`; systemd provisions `/var/lib/taptrack` with `StateDirectory=taptrack` and `StateDirectoryMode=0700`. Do not set `TAPTRACK_MOTOR_STATE_PATH` or move the journal into a release.
 - The commissioned motor device is `/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_7C:4F:AD:B5:D8:48-if00`; the active profile is `four_limits`.
+- The firmware speed profile is persistent through `TAPTRACK_MOTOR_SPEED_PROFILE=conservative|medium|fast`; conservative is the required startup default. Restart the NFC service only after an approved environment migration; never increase speed automatically.
 - The current process reports actuation enabled but the controller disarmed. The install procedure forces the effective flag to false and verifies it in `/proc` and `/nfc/status` before release activation.
 
 The exact ESP32 source/image remains unverified. Four-limit behavior tests are mocked; do not infer firmware compatibility or physical position, and do not enable actuation.
@@ -43,5 +44,7 @@ sudo -u taptrack env PYTHONPATH="$RELEASE_DIR/pi_service" \
   /home/taptrack/tap-track/pi_service/.venv/bin/python -B \
   "$RELEASE_DIR/pi_service/run_identity_tests.py"
 ```
+
+Authenticated Cabinet commissioning is available only at the kiosk origin URL `https://192.168.1.45:5177/?commission=1`. It is authenticated by Nginx and the existing kiosk workflow ingress. It sends one direct motor command without creating a member session or motor-action workflow record. Keep actuation false and motor power isolated until emergency-stop recovery is approved.
 
 Never use broad `unittest discover` or run `test_esp32_handshake.py`; that diagnostic opens physical COM7. Tests prove mocked software behavior only. The actual deployment procedure requires actuation false, the controller disarmed, preserved pending/fault state, the expected journal path and ownership, and an unchanged Cabinet service before sign-off.

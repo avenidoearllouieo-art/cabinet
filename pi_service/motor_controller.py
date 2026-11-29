@@ -22,7 +22,7 @@ from typing import Callable
 
 
 DEFAULT_BAUD_RATE = 115200
-DEFAULT_RESPONSE_TIMEOUT_SECONDS = 10.0
+DEFAULT_RESPONSE_TIMEOUT_SECONDS = 12.0
 DEFAULT_HANDSHAKE_ATTEMPTS = 3
 HEALTH_POLL_SECONDS = 2.0
 HEALTH_MAX_AGE_SECONDS = 3.0
@@ -35,6 +35,7 @@ MAX_TRANSACTION_ID = 0xFFFFFFFF
 logger = logging.getLogger(__name__)
 
 BENCH_MODES = {'open_only', 'bidirectional', 'four_limits'}
+MOTOR_SPEED_PROFILES = {'conservative', 'medium', 'fast'}
 
 
 def configured_bench_mode() -> str:
@@ -106,6 +107,7 @@ class SerialMotorController:
         serial_instance=None,
         serial_factory: Callable | None = None,
         state_path: str | os.PathLike | None = None,
+        speed_profile: str | None = None,
     ) -> None:
         self.device = device or os.environ.get('TAPTRACK_MOTOR_SERIAL_DEVICE', '').strip()
         self.baud_rate = baud_rate if baud_rate is not None else int(
@@ -113,6 +115,10 @@ class SerialMotorController:
         )
         self.response_timeout = response_timeout if response_timeout is not None else float(os.environ.get('TAPTRACK_MOTOR_RESPONSE_TIMEOUT_SECONDS', str(DEFAULT_RESPONSE_TIMEOUT_SECONDS)))
         self.bench_mode = configured_bench_mode()
+        configured_profile = speed_profile or os.environ.get('TAPTRACK_MOTOR_SPEED_PROFILE', 'conservative').strip().lower()
+        if configured_profile not in MOTOR_SPEED_PROFILES:
+            raise ValueError('TAPTRACK_MOTOR_SPEED_PROFILE must be conservative, medium, or fast.')
+        self.speed_profile = configured_profile
         if not self.device and serial_instance is None and serial_factory is None:
             raise ValueError('A serial device path is required.')
         if self.baud_rate <= 0 or not math.isfinite(self.response_timeout) or self.response_timeout <= 0:
@@ -514,6 +520,37 @@ class SerialMotorController:
             logger.warning('motor_connection_retry reason=%s', error)
             return False
 
+    def configure_speed(self, profile: str) -> bool:
+        if profile not in MOTOR_SPEED_PROFILES:
+            raise ValueError('Motor speed profile must be conservative, medium, or fast.')
+        if not self._lock.acquire(blocking=False):
+            raise RuntimeError('Controller is busy; motor speed was not changed.')
+        try:
+            if self._unknown or self._closed or not self._communication_ready:
+                raise RuntimeError('Controller is disarmed or disconnected.')
+            session = self._session_id
+            if session is None:
+                raise RuntimeError('No active ESP32 session.')
+            port = self._serial
+            previous_profile = self.speed_profile
+            self.speed_profile = profile
+            try:
+                self._configure_speed_locked(port, session)
+            except Exception:
+                self.speed_profile = previous_profile
+                raise
+            return True
+        finally:
+            self._lock.release()
+
+    def _configure_speed_locked(self, port, session: str) -> None:
+        nonce = secrets.token_hex(8)
+        self._write_frame(port, f'SPEED,2,{session},{self.speed_profile}\n'.encode('ascii'))
+        deadline = time.monotonic() + self.response_timeout
+        fields = self._decode_fields(self._read_frame(port, deadline))
+        if fields != ['SPEED_ACK', '2', session, self.speed_profile]:
+            raise _ProtocolError('Motor speed profile was not acknowledged by the ESP32.')
+
     def status_snapshot(self) -> dict:
         # Only publish cached state; HTTP status calls never wait for serial I/O.
         safety = self._safety if self._communication_ready else None
@@ -522,6 +559,7 @@ class SerialMotorController:
             'safety_recovery_required': self._unknown,
             'recovery_reason': self._recovery_reason if self._unknown else None,
             'bench_mode': self.bench_mode,
+            'speed_profile': self.speed_profile,
             'close_available': self.bench_mode in ('bidirectional', 'four_limits'),
             'stop_latched': safety['stop_latched'] if safety else None,
             'open_inputs': dict(safety['open_inputs']) if safety else None,

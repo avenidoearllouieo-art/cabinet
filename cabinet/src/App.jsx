@@ -27,6 +27,7 @@ import {
   getEnrollmentStatus,
   fetchScanEvents,
   sendCabinetWorkflow,
+  sendMotorCommission,
   startPasswordRecovery,
 } from './services/nfc/scanResultBridge'
 import './App.css'
@@ -144,7 +145,8 @@ const SCREEN_TITLES = {
 }
 
 export default function App() {
-  const [view, setView] = useState('home')
+  const commissioningQuery = new URLSearchParams(window.location.search).get('commission') === '1'
+  const [view, setView] = useState(commissioningQuery ? 'motor-commission' : 'home')
   const [pendingAction, setPendingAction] = useState('open')
   const [selectedStation, setSelectedStation] = useState(null)
   const [participants, setParticipants] = useState([])
@@ -164,6 +166,8 @@ export default function App() {
   const [bridgeConnectionStatus, setBridgeConnectionStatus] = useState('connecting')
   const [workflowLoaded, setWorkflowLoaded] = useState(false)
   const [workflowBusy, setWorkflowBusy] = useState(false)
+  const [commissioningBusy, setCommissioningBusy] = useState(false)
+  const [commissioningMessage, setCommissioningMessage] = useState('Detached-motor commissioning only. No member session will be created.')
   const selectedSession = sessions.find((session) => session.status === 'open' && session.station === selectedStation) || null
   const [serviceStatus, setServiceStatus] = useState(null)
   const motorReady = serviceStatus?.motor?.armed === true
@@ -818,6 +822,25 @@ export default function App() {
     setView('participant-scan')
   }
 
+  async function runMotorCommission(station, action) {
+    if (commissioningBusy) return
+    setCommissioningBusy(true)
+    setCommissioningMessage(`Sending ${station} ${action}...`)
+    try {
+      const profile = serviceStatus?.motor?.speed_profile || 'conservative'
+      const data = await sendMotorCommission(station, action, profile)
+      setCommissioningMessage(
+        data.outcome === 'uncertain'
+          ? `${station} ${action}: uncertain detached-motor outcome. Transaction ${data.transaction_id ?? 'none'}; no session was created.`
+          : `${station} ${action}: ${data.outcome}. Transaction ${data.transaction_id ?? 'none'}; no session was created.`,
+      )
+    } catch (error) {
+      setCommissioningMessage(error.message || 'Commissioning command failed.')
+    } finally {
+      setCommissioningBusy(false)
+    }
+  }
+
   async function handleStationSelect(station) {
     const activeSession = sessions.find((session) => session.status === 'open' && session.station === station)
     if (activeSession?.workflow_state === 'opening') {
@@ -1044,6 +1067,35 @@ export default function App() {
             : motorReadinessMessage}</strong>
         </div>
       )}
+      {view === 'motor-commission' && (
+        <Screen className="home-screen">
+          <div className="home-shell">
+            <div className="hero-card cabinet-home-card">
+              <div className="title-block">
+                <h1 className="title">Detached Motor Commissioning</h1>
+                <p className="subtitle">No member access session is created or modified.</p>
+              </div>
+              <p className="muted" role="status">{commissioningMessage}</p>
+              <div className="button-row">
+                {['Station 1', 'Station 2'].flatMap((station) => ['OPEN', 'CLOSE'].map((action) => (
+                  <button
+                    key={`${station}-${action}`}
+                    className="btn primary"
+                    disabled={commissioningBusy || !isStationMotorReady(station)}
+                    onClick={() => runMotorCommission(station, action)}
+                  >
+                    {station.toUpperCase()} {action}
+                  </button>
+                )))}
+              </div>
+              <div className="button-row">
+                <button className="btn ghost" onClick={() => setView('home')} disabled={commissioningBusy}>Exit Commissioning</button>
+              </div>
+            </div>
+          </div>
+        </Screen>
+      )}
+
       {view === 'home' && (
         <Screen className="home-screen">
           <div className="home-shell">

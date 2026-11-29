@@ -109,6 +109,10 @@ class FakeSerial:
                     f'{int(self.stop_latched)},{int(self.open_inputs[0])},{int(self.open_inputs[1])},BENCH_OPEN_ONLY\n'
                 )
             self.responses.append(self.status_override if self.status_override is not None else status.encode('ascii'))
+        elif payload.startswith(b'SPEED,2,'):
+            fields = payload[:-1].decode('ascii').split(',')
+            _, _, session_id, profile = fields
+            self.responses.append(f'SPEED_ACK,2,{session_id},{profile}\n'.encode('ascii'))
         elif payload.startswith(b'CMD,2,'):
             self.command_started = True
             fields = payload[:-1].decode('ascii').split(',')
@@ -220,6 +224,42 @@ class SerialMotorControllerTests(unittest.TestCase):
                 last_command = next((line for line in reversed(serial_port.writes) if line.startswith(b'CMD,')), None)
                 self.assertEqual(last_command,
                                  f'CMD,2,{SESSION},{transaction_id},{command}\n'.encode('ascii'))
+
+    def test_conservative_medium_and_fast_speed_profiles_are_acknowledged(self):
+        for profile in ('conservative', 'medium', 'fast'):
+            with self.subTest(profile=profile):
+                serial_port = FakeSerial(bench_mode='four_limits')
+                with patch.dict('os.environ', {
+                    'TAPTRACK_MOTOR_BENCH_MODE': 'four_limits',
+                    'TAPTRACK_MOTOR_SPEED_PROFILE': profile,
+                }):
+                    controller = SerialMotorController(serial_instance=serial_port)
+                self.arm_for_bench_test(controller)
+                self.assertTrue(controller.configure_speed(profile))
+                self.assertEqual(controller.speed_profile, profile)
+                speed_frames = [line for line in serial_port.writes if line.startswith(b'SPEED,')]
+                self.assertTrue(speed_frames)
+                self.assertTrue(speed_frames[-1].endswith(f',{profile}\n'.encode('ascii')))
+
+    def test_invalid_speed_profile_fails_before_serial_access(self):
+        serial_port = FakeSerial()
+        with patch.dict('os.environ', {'TAPTRACK_MOTOR_SPEED_PROFILE': 'turbo'}):
+            with self.assertRaises(ValueError):
+                SerialMotorController(serial_instance=serial_port)
+        self.assertEqual(serial_port.writes, [])
+
+    def test_ping_heartbeat_is_sent_during_movement(self):
+        serial_port = FakeSerial(bench_mode='four_limits')
+        serial_port.command_responses = (
+            response(SESSION, 1, 'ACCEPTED', '1'),
+            response(SESSION, 1, 'BUSY', '1'),
+            response(SESSION, 1, 'ABORTED', '1', 'TARGET_LIMIT_OPEN'),
+        )
+        controller = self.four_limit_controller(serial_port)
+        self.arm_for_bench_test(controller)
+        controller.command('Station 1', 'OPEN')
+        ping_frames = [line for line in serial_port.writes if line.startswith(b'PING,')]
+        self.assertTrue(ping_frames)
 
     def test_bidirectional_capability_profile_accepts_close(self):
         serial_port = FakeSerial(bench_mode='bidirectional')

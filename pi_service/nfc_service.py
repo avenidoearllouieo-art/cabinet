@@ -295,10 +295,14 @@ def create_motor_controller() -> MockMotorController | SerialMotorController:
         raise RuntimeError('Motor baud rate and response timeout must be numeric.') from error
     if baud_rate <= 0 or not math.isfinite(response_timeout) or response_timeout <= 0:
         raise RuntimeError('Motor baud rate and response timeout must be positive.')
+    speed_profile = os.environ.get('TAPTRACK_MOTOR_SPEED_PROFILE', 'conservative').strip().lower()
+    if speed_profile not in {'conservative', 'medium', 'fast'}:
+        raise RuntimeError('TAPTRACK_MOTOR_SPEED_PROFILE must be conservative, medium, or fast.')
     return SerialMotorController(
         device=device,
         baud_rate=baud_rate,
         response_timeout=response_timeout,
+        speed_profile=speed_profile,
     )
 
 
@@ -2150,6 +2154,52 @@ class NFCHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.BAD_REQUEST, {'error': str(error)})
             except RuntimeError as error:
                 self._send_json(HTTPStatus.CONFLICT, {'error': sanitize_error(error)})
+            return
+        if path == '/cabinet/motor-commission':
+            supplied_tokens = self.headers.get_all(WORKFLOW_PROXY_HEADER, [])
+            origins = self.headers.get_all('Origin', [])
+            if (
+                not service.workflow_proxy_token
+                or len(supplied_tokens) != 1
+                or not WORKFLOW_PROXY_TOKEN_PATTERN.fullmatch(supplied_tokens[0])
+                or not secrets.compare_digest(supplied_tokens[0], service.workflow_proxy_token)
+                or len(origins) != 1
+                or origins[0] not in ALLOWED_ORIGINS
+            ):
+                self._send_json(HTTPStatus.FORBIDDEN, {'error': 'Motor commissioning requires authorized kiosk ingress.'})
+                return
+            try:
+                payload = self._read_json_body()
+                if set(payload) != {'station', 'action', 'profile'}:
+                    raise ValueError('Commissioning body must contain station, action, and profile.')
+                station = str(payload['station'])
+                action = str(payload['action']).strip().upper()
+                profile = str(payload['profile']).strip().lower()
+                if station not in ('Station 1', 'Station 2'):
+                    raise ValueError('Invalid commissioning station.')
+                if action not in ('OPEN', 'CLOSE'):
+                    raise ValueError('Invalid commissioning action.')
+                if profile not in ('conservative', 'medium', 'fast'):
+                    raise ValueError('Invalid commissioning speed profile.')
+                if not isinstance(service.motor_controller, SerialMotorController):
+                    raise RuntimeError('Commissioning requires the serial motor controller.')
+                service.motor_controller.configure_speed(profile)
+                result = service.motor_controller.command(station, action)
+                self._send_json(HTTPStatus.OK, {
+                    'commission_only': True,
+                    'station': station,
+                    'action': action,
+                    'profile': profile,
+                    'outcome': result.outcome.value,
+                    'transaction_id': result.transaction_id,
+                    'command_transmitted': result.command_transmitted,
+                    'physical_movement_verified': False,
+                    'error': result.error,
+                })
+            except (ValueError, RuntimeError) as error:
+                self._send_json(HTTPStatus.CONFLICT, {'commission_only': True, 'error': sanitize_error(error)})
+            except TimeoutError:
+                self._send_json(HTTPStatus.REQUEST_TIMEOUT, {'commission_only': True, 'error': 'Motor commissioning timed out.'})
             return
         if path == '/photo/capture':
             self.close_connection = True

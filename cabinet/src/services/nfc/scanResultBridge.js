@@ -314,6 +314,16 @@ export function fetchCabinetWorkflow(options) {
   return requestWorkflow(null, options)
 }
 
+export function sendMotorCommission(station, action, profile, options = {}) {
+  const motorCommissionUrl = bridgeEndpoint('/cabinet/motor-commission')
+  return postJson(
+    motorCommissionUrl,
+    { station, action, profile },
+    options,
+    'Motor commissioning',
+  )
+}
+
 export function sendCabinetWorkflow(command, options) {
   return requestWorkflow(command, options)
 }

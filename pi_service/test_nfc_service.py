@@ -1352,6 +1352,7 @@ class NFCBridgeHTTPTests(unittest.TestCase):
             'safety_recovery_required': True,
             'recovery_reason': serial_controller.status_snapshot()['recovery_reason'],
             'bench_mode': 'open_only',
+            'speed_profile': serial_controller.status_snapshot()['speed_profile'],
             'close_available': False,
             'stop_latched': None,
             'open_inputs': None,

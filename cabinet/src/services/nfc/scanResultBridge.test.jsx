@@ -8,12 +8,39 @@ import {
   fetchPasswordRecoveryStatus,
   fetchScanEvents,
   sendCabinetWorkflow,
+  sendMotorCommission,
   startPasswordRecovery,
 } from './scanResultBridge.js'
 
 const djangoPasswordResetStatusUrl = `${(import.meta.env.VITE_DJANGO_API_BASE_URL || '/api').replace(/\/$/, '')}/auth/password-reset/status/`
 
 describe('Cabinet workflow status requests', () => {
+  it('sends detached motor commissioning without session fields', async () => {
+    let request
+    const result = await sendMotorCommission('Station 1', 'OPEN', 'conservative', {
+      fetcher: async (url, options) => {
+        request = { url: String(url), options }
+        return new Response(JSON.stringify({
+          commission_only: true,
+          station: 'Station 1',
+          action: 'OPEN',
+          profile: 'conservative',
+          outcome: 'uncertain',
+          transaction_id: 12,
+          physical_movement_verified: false,
+        }), { status: 200 })
+      },
+    })
+
+    expect(request.url).toBe('http://localhost:3000/nfc-bridge/cabinet/motor-commission')
+    expect(request.options.method).toBe('POST')
+    expect(JSON.parse(request.options.body)).toEqual({
+      station: 'Station 1', action: 'OPEN', profile: 'conservative',
+    })
+    expect(result.commission_only).toBe(true)
+    expect(result.physical_movement_verified).toBe(false)
+  })
+
   it('uses the real NFC bridge for workflow reads without mock headers', async () => {
     let request
     const result = await fetchCabinetWorkflow({
