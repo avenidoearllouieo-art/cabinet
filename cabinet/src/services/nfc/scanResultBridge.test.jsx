@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   cancelPasswordRecovery,
   fetchCabinetWorkflow,
@@ -50,6 +50,59 @@ describe('Cabinet workflow status requests', () => {
     await expect(fetchScanEvents(0, {
       fetcher: async () => { throw new TypeError('Failed to fetch') },
     })).rejects.toThrow('NFC bridge unavailable. Check the NFC service connection.')
+  })
+
+  it('uses tail=1 only when establishing a fresh scan cursor', async () => {
+    let requestUrl
+    const batch = await fetchScanEvents(null, {
+      fetcher: async (url) => {
+        requestUrl = new URL(url)
+        return new Response(JSON.stringify({ events: [], next_cursor: 75, has_more: false }), { status: 200 })
+      },
+    })
+
+    expect(requestUrl.searchParams.get('tail')).toBe('1')
+    expect(requestUrl.searchParams.has('after')).toBe(false)
+    expect(requestUrl.searchParams.has('limit')).toBe(false)
+    expect(batch).toEqual({ events: [], next_cursor: 75, has_more: false })
+  })
+
+  it('accepts an empty scan batch with a persisted safe-integer cursor', async () => {
+    let requestUrl
+    const batch = await fetchScanEvents(75, {
+      fetcher: async (url) => {
+        requestUrl = new URL(url)
+        return new Response(JSON.stringify({
+          events: [],
+          next_cursor: 75,
+          has_more: false,
+        }), { status: 200 })
+      },
+    })
+
+    expect(requestUrl.searchParams.get('after')).toBe('75')
+    expect(requestUrl.searchParams.get('limit')).toBe('50')
+    expect(batch).toEqual({ events: [], next_cursor: 75, has_more: false })
+  })
+
+  it('rejects invalid scan cursors before making a request', async () => {
+    const fetcher = vi.fn()
+    for (const cursor of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+      await expect(fetchScanEvents(cursor, { fetcher })).rejects.toThrow('NFC scan cursor is invalid.')
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('rejects negative or unsafe response cursors', async () => {
+    for (const nextCursor of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '75']) {
+      await expect(fetchScanEvents(75, {
+        fetcher: async () => new Response(JSON.stringify({
+          events: [],
+          next_cursor: nextCursor,
+          has_more: false,
+        }), { status: 200 }),
+      })).rejects.toThrow('NFC scan bridge returned an invalid response.')
+    }
   })
 
   it('identifies a missing hardware bridge for workflow status reads', async () => {
@@ -141,6 +194,18 @@ describe('Cabinet workflow status requests', () => {
         fetcher,
       })).rejects.toThrow('OPEN transmission and outcome are unconfirmed.')
     }
+  })
+
+  it('does not retry an uncertain OPEN workflow request automatically', async () => {
+    const fetcher = vi.fn(async () => { throw new TypeError('connection lost') })
+
+    await expect(sendCabinetWorkflow('finish_open', {
+      mode: 'hardware',
+      station: 'Station 1',
+      fetcher,
+    })).rejects.toThrow(/Inspect and reconcile before initiating another OPEN/i)
+
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it('reports confirmed pre-dispatch expiry when the bridge explicitly confirms no write', async () => {

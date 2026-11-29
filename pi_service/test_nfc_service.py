@@ -1264,6 +1264,18 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         with urllib.request.urlopen(urllib.request.Request(self.url + path, headers=headers)) as response:
             return response.status, response.headers, json.loads(response.read().decode('utf-8'))
 
+    def append_scan_events(self, count, prefix='CURSOR'):
+        event_ids = []
+        for index in range(count):
+            event_ids.append(self.store.append({
+                'uid': f'{prefix}-{index}',
+                'timestamp': f'2026-11-29T00:{index // 60:02d}:{index % 60:02d}+00:00',
+                'status': 'registered',
+                'http_status': 200,
+                'django_response': {'success': True},
+            }))
+        return event_ids
+
     def post_json(self, path, payload, origin='http://127.0.0.1:4000', *,
                   proxy_token=TEST_WORKFLOW_PROXY_TOKEN, content_type='application/json', ingress_headers=None):
         headers = {'Content-Type': content_type}
@@ -1396,6 +1408,89 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         status, _, body = self.get_json('/api/scans?after=19&limit=50')
         self.assertEqual(status, 200)
         self.assertEqual(body, {'events': [], 'next_cursor': 19, 'has_more': False})
+
+    def test_tail_one_establishes_cursor_for_empty_scan_database(self):
+        status, _, body = self.get_json('/api/scans?tail=1')
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'events': [], 'next_cursor': 0, 'has_more': False})
+
+    def test_tail_one_skips_more_than_fifty_historical_events(self):
+        event_ids = self.append_scan_events(75, prefix='HISTORY')
+
+        status, _, body = self.get_json('/api/scans?tail=1')
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'events': [], 'next_cursor': event_ids[-1], 'has_more': False})
+
+    def test_scan_after_fresh_cursor_returns_new_events_only(self):
+        self.append_scan_events(60, prefix='OLD')
+        _, _, baseline = self.get_json('/api/scans?tail=1')
+        new_event_id = self.append_scan_events(1, prefix='NEW')[0]
+
+        status, _, body = self.get_json(f"/api/scans?after={baseline['next_cursor']}&limit=50")
+
+        self.assertEqual(status, 200)
+        self.assertEqual([event['event_id'] for event in body['events']], [new_event_id])
+        self.assertEqual(body['next_cursor'], new_event_id)
+        self.assertFalse(body['has_more'])
+
+    def test_tail_one_rejects_invalid_repeated_and_combined_parameters(self):
+        invalid_queries = (
+            'tail=0',
+            'tail=',
+            'tail=2',
+            'tail=1&tail=1',
+            'tail=1&after=0',
+            'tail=1&limit=50',
+        )
+        for query in invalid_queries:
+            with self.subTest(query=query), self.assertRaises(urllib.error.HTTPError) as raised:
+                self.get_json(f'/api/scans?{query}')
+            self.assertEqual(raised.exception.code, HTTPStatus.BAD_REQUEST)
+            raised.exception.close()
+
+    def test_scan_tail_preserves_normal_after_limit_pagination(self):
+        event_ids = self.append_scan_events(55, prefix='PAGE')
+
+        first_status, _, first = self.get_json('/api/scans?after=0&limit=50')
+        second_status, _, second = self.get_json('/api/scans?after=50&limit=50')
+
+        self.assertEqual(first_status, 200)
+        self.assertEqual(len(first['events']), 50)
+        self.assertEqual(first['next_cursor'], event_ids[49])
+        self.assertTrue(first['has_more'])
+        self.assertEqual(second_status, 200)
+        self.assertEqual([event['event_id'] for event in second['events']], event_ids[50:])
+        self.assertEqual(second['next_cursor'], event_ids[-1])
+        self.assertFalse(second['has_more'])
+
+    def test_tail_cursor_persists_across_nfc_service_restart(self):
+        event_ids = self.append_scan_events(12, prefix='RESTART')
+        database_path = self.store.database_path
+        self.service.stop()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+        self.store = SQLiteScanEventStore(database_path)
+        self.service = NFCService(
+            MockNFCReader(),
+            self.store,
+            FakeVerifier((200, {})),
+            motor_controller=MockMotorController(),
+            motor_actuation_enabled=False,
+        )
+        self.service.workflow_proxy_token = TEST_WORKFLOW_PROXY_TOKEN
+        self.server = create_http_server(self.store, self.service, host='127.0.0.1', port=0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
+
+        status, _, body = self.get_json('/api/scans?tail=1')
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'events': [], 'next_cursor': event_ids[-1], 'has_more': False})
 
     def test_password_recovery_handoff_routes_only_the_next_card_to_django(self):
         status, handoff = self.post_json('/password-reset/handoff', {'request_id': 'opaque-reset-id-123'})
@@ -1950,6 +2045,7 @@ class NFCBridgeHTTPTests(unittest.TestCase):
 
         controller = SerialMotorController(
             device='/dev/serial/by-id/usb-TapTrack-test-controller',
+            state_path=Path(self.temp_dir.name) / 'motor-state.json',
         )
         self.service.verifier = SuccessfulWorkflowVerifier()
         self.service.motor_controller = controller
@@ -2133,7 +2229,7 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 400)
         raised.exception.close()
 
-    def test_photo_capture_endpoint_requires_a_valid_django_event_id(self):
+    def test_photo_capture_endpoint_rejects_replayed_kiosk_requests(self):
         class PhotoCapture:
             def __init__(self):
                 self.event_ids = []
@@ -2145,16 +2241,15 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         photo_capture = PhotoCapture()
         self.service.photo_capture = photo_capture
 
-        status, captured = self.post_json('/photo/capture', {'event_id': 714})
-        self.assertEqual(status, 200)
-        self.assertEqual(captured, {'success': True, 'event_id': 714})
-        self.assertEqual(photo_capture.event_ids, [714])
-
         with self.assertRaises(urllib.error.HTTPError) as raised:
-            self.post_json('/photo/capture', {'event_id': True})
-        self.assertEqual(raised.exception.code, 400)
+            self.post_json('/photo/capture', {'event_id': 714})
+        self.assertEqual(raised.exception.code, HTTPStatus.GONE)
+        self.assertEqual(
+            json.loads(raised.exception.read().decode('utf-8')),
+            {'success': False, 'error': 'Photos are captured by live scans.'},
+        )
         raised.exception.close()
-        self.assertEqual(photo_capture.event_ids, [714])
+        self.assertEqual(photo_capture.event_ids, [])
 
     def test_api_scans_returns_events_in_order_and_bounds_limit(self):
         for index in range(205):

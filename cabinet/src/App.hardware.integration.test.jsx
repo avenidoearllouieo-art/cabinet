@@ -13,6 +13,7 @@ vi.mock('./services/nfc/nfcMode', () => ({
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  window.localStorage.clear()
 })
 
 describe('Cabinet motor dispatch reporting', () => {
@@ -139,6 +140,245 @@ describe('Cabinet real NFC bridge mode', () => {
     ))).toBe(true))
   })
 
+  it('establishes a tail cursor before processing subsequent scans', async () => {
+    window.localStorage.removeItem('taptrack_cabinet_nfc_scan_cursor')
+    let workflowStarted = false
+    let allowNewScan = false
+    let newScanReturned = false
+    const scanRequests = []
+    const fetcher = vi.fn(async (url, options = {}) => {
+      const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({
+          service: 'ready',
+          reader_connected: true,
+          motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false },
+        }), { status: 200 })
+      }
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
+        if (options.method !== 'POST') {
+          return new Response(JSON.stringify({
+            mode: 'hardware',
+            cabinet_name: 'Cabinet 1',
+            stations: ['Station 1', 'Station 2'].map((name) => ({ name, status: 'available', session: null })),
+          }), { status: 200 })
+        }
+        const request = JSON.parse(options.body)
+        workflowStarted ||= request.command === 'open'
+        return new Response(JSON.stringify({
+          mode: 'hardware',
+          station: request.station,
+          session: { id: 91, station: request.station, status: 'open', workflow_state: 'opening', opened_by: [], closed_by: [] },
+        }), { status: 200 })
+      }
+      if (requestUrl.startsWith('http://localhost:3000/nfc-bridge/api/scans')) {
+        const scanUrl = new URL(requestUrl)
+        scanRequests.push(scanUrl)
+        if (scanUrl.searchParams.get('tail') === '1') {
+          return new Response(JSON.stringify({ events: [], next_cursor: 120, has_more: false }), { status: 200 })
+        }
+        const after = Number(scanUrl.searchParams.get('after'))
+        const events = workflowStarted && allowNewScan && !newScanReturned && after === 120 ? [{
+          event_id: 121,
+          uid: 'FRESH-CURSOR-UID',
+          status: 'registered',
+          name: 'Fresh Cursor Student',
+          student_id: 'FRESH-121',
+          role: 'student',
+        }] : []
+        if (events.length) newScanReturned = true
+        return new Response(JSON.stringify({ events, next_cursor: events.length ? 121 : after, has_more: false }), { status: 200 })
+      }
+      throw new Error(`Unexpected cursor integration request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await waitFor(() => expect(scanRequests.some((request) => request.searchParams.get('tail') === '1')).toBe(true))
+    expect(scanRequests[0].searchParams.has('after')).toBe(false)
+
+    await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
+    await user.click(screen.getByText('STATION 1').closest('button'))
+    await waitFor(() => expect(scanRequests.filter((request) => request.searchParams.get('tail') === '1')).toHaveLength(2))
+    expect(await screen.findAllByText('Fresh scan cursor established. Scans during the pause were not replayed; tap your card again.'))
+      .toHaveLength(2)
+    allowNewScan = true
+    expect(await screen.findAllByText('Fresh Cursor Student')).toHaveLength(2)
+    expect(scanRequests.some((request) => request.searchParams.get('after') === '120'
+      && request.searchParams.get('limit') === '50')).toBe(true)
+    await waitFor(() => expect(scanRequests.some((request) => request.searchParams.get('after') === '121'
+      && request.searchParams.get('limit') === '50')).toBe(true))
+    expect(screen.queryByText('Historical Student')).toBeNull()
+  })
+
+  it('refuses a tail response containing historical events without advancing the cursor', async () => {
+    window.localStorage.removeItem('taptrack_cabinet_nfc_scan_cursor')
+    const scanRequests = []
+    let photoCaptures = 0
+    const historicalEvents = Array.from({ length: 50 }, (_, index) => ({
+      event_id: index + 1,
+      uid: `HISTORICAL-${index + 1}`,
+      status: 'registered',
+      name: 'Historical Student',
+      student_id: `H-${index + 1}`,
+      role: 'student',
+      django_response: { event_id: 8000 + index },
+    }))
+    const fetcher = vi.fn(async (url) => {
+      const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true }), { status: 200 })
+      }
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
+        return new Response(JSON.stringify({
+          mode: 'hardware',
+          cabinet_name: 'Cabinet 1',
+          stations: [{ name: 'Station 1', status: 'available', session: null }],
+        }), { status: 200 })
+      }
+      if (requestUrl.startsWith('http://localhost:3000/nfc-bridge/api/scans')) {
+        const scanUrl = new URL(requestUrl)
+        scanRequests.push(scanUrl)
+        return new Response(JSON.stringify({ events: historicalEvents, next_cursor: 50, has_more: true }), { status: 200 })
+      }
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/photo/capture') {
+        photoCaptures += 1
+        return new Response(JSON.stringify({ success: true, event_id: JSON.parse(options.body).event_id }), { status: 200 })
+      }
+      throw new Error(`Unexpected invalid-cursor request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetcher)
+    render(<App />)
+
+    await waitFor(() => expect(scanRequests.length).toBeGreaterThan(0))
+    expect(scanRequests[0].searchParams.get('tail')).toBe('1')
+    expect(scanRequests[0].searchParams.has('after')).toBe(false)
+    expect(window.localStorage.getItem('taptrack_cabinet_nfc_scan_cursor')).toBeNull()
+    expect(photoCaptures).toBe(0)
+  })
+
+  it('re-establishes the fresh cursor after disconnect and remount', async () => {
+    window.localStorage.removeItem('taptrack_cabinet_nfc_scan_cursor')
+    let disconnectOnce = true
+    const scanRequests = []
+    const fetcher = vi.fn(async (url) => {
+      const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+      }
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
+        return new Response(JSON.stringify({
+          mode: 'hardware',
+          cabinet_name: 'Cabinet 1',
+          stations: [{ name: 'Station 1', status: 'available', session: null }],
+        }), { status: 200 })
+      }
+      if (requestUrl.startsWith('http://localhost:3000/nfc-bridge/api/scans')) {
+        const scanUrl = new URL(requestUrl)
+        scanRequests.push(scanUrl)
+        if (scanUrl.searchParams.get('tail') === '1') {
+          return new Response(JSON.stringify({ events: [], next_cursor: 90, has_more: false }), { status: 200 })
+        }
+        expect(scanUrl.searchParams.get('after')).toBe('90')
+        if (disconnectOnce) {
+          disconnectOnce = false
+          throw new TypeError('Temporary NFC bridge disconnect')
+        }
+        return new Response(JSON.stringify({ events: [], next_cursor: 90, has_more: false }), { status: 200 })
+      }
+      throw new Error(`Unexpected reconnect integration request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetcher)
+    render(<App />)
+
+    await waitFor(() => expect(scanRequests.filter((request) => request.searchParams.get('tail') === '1').length).toBeGreaterThanOrEqual(2), { timeout: 3000 })
+    expect(scanRequests.slice(0, 4).map((request) => request.searchParams.get('tail') === '1' ? 'tail' : request.searchParams.get('after')))
+      .toEqual(['tail', '90', 'tail', '90'])
+
+    cleanup()
+    render(<App />)
+    await waitFor(() => expect(scanRequests.length).toBeGreaterThanOrEqual(6))
+    expect(scanRequests.slice(4, 6).map((request) => request.searchParams.get('tail') === '1' ? 'tail' : request.searchParams.get('after')))
+      .toEqual(['tail', '90'])
+  })
+
+  it('requires a new card scan after an active-workflow disconnect without issuing a motor transition', async () => {
+    let workflowStarted = false
+    let outageInjected = false
+    let allowRescan = false
+    let rescanDelivered = false
+    const tailCursors = []
+    const workflowCommands = []
+    const fetcher = vi.fn(async (url, options = {}) => {
+      const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({
+          service: 'ready',
+          reader_connected: true,
+          motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false },
+        }), { status: 200 })
+      }
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
+        if (options.method !== 'POST') {
+          return new Response(JSON.stringify({
+            mode: 'hardware',
+            cabinet_name: 'Cabinet 1',
+            stations: ['Station 1', 'Station 2'].map((name) => ({ name, status: 'available', session: null })),
+          }), { status: 200 })
+        }
+        const request = JSON.parse(options.body)
+        workflowCommands.push(request.command)
+        workflowStarted ||= request.command === 'open'
+        return new Response(JSON.stringify({
+          mode: 'hardware',
+          station: request.station,
+          session: { id: 92, station: request.station, status: 'open', workflow_state: 'opening', opened_by: [], closed_by: [] },
+        }), { status: 200 })
+      }
+      if (requestUrl.startsWith('http://localhost:3000/nfc-bridge/api/scans')) {
+        const scanParams = new URL(requestUrl).searchParams
+        if (scanParams.has('tail')) {
+          const nextCursor = outageInjected ? 41 : 40
+          tailCursors.push(nextCursor)
+          return new Response(JSON.stringify({ events: [], next_cursor: nextCursor, has_more: false }), { status: 200 })
+        }
+        const after = Number(scanParams.get('after'))
+        if (workflowStarted && after === 40 && !outageInjected) {
+          outageInjected = true
+          throw new TypeError('Temporary active-scan disconnect')
+        }
+        const events = workflowStarted && allowRescan && !rescanDelivered && after === 41 ? [{
+          event_id: 42,
+          uid: 'RESCAN-AFTER-RECOVERY',
+          status: 'registered',
+          name: 'Rescanned Student',
+          student_id: 'RESCAN-42',
+          role: 'student',
+        }] : []
+        if (events.length) rescanDelivered = true
+        return new Response(JSON.stringify({ events, next_cursor: events.length ? 42 : after, has_more: false }), { status: 200 })
+      }
+      throw new Error(`Unexpected active-scan recovery request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await waitFor(() => expect(tailCursors).toContain(40))
+    await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
+    await user.click(screen.getByText('STATION 1').closest('button'))
+    await waitFor(() => expect(tailCursors).toContain(41), { timeout: 3000 })
+    expect(await screen.findAllByText('Fresh scan cursor established. Scans during the pause were not replayed; tap your card again.'))
+      .toHaveLength(2)
+    expect(screen.queryByText('Dropped Student')).toBeNull()
+    expect(workflowCommands).toEqual(['open'])
+
+    allowRescan = true
+    expect(await screen.findAllByText('Rescanned Student')).toHaveLength(2)
+    expect(workflowCommands).toEqual(['open'])
+  })
+
   it('does not imply station availability when workflow state is unavailable', async () => {
     const fetcher = vi.fn(async (url) => {
       const requestUrl = String(url)
@@ -157,6 +397,39 @@ describe('Cabinet real NFC bridge mode', () => {
 
     expect(await screen.findByText('Station status unavailable. Check the NFC bridge connection.')).toBeTruthy()
     expect(screen.queryByText('Ready for access')).toBeNull()
+  })
+
+  it('retries the initial workflow read after a temporary bridge failure', async () => {
+    let workflowAttempts = 0
+    const fetcher = vi.fn(async (url) => {
+      const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
+        workflowAttempts += 1
+        if (workflowAttempts === 1) {
+          return new Response(JSON.stringify({ error: 'Temporary workflow outage.' }), { status: 503 })
+        }
+        return new Response(JSON.stringify({
+          mode: 'hardware',
+          cabinet_name: 'Cabinet 1',
+          stations: [{ name: 'Station 1', status: 'available', session: null }],
+        }), { status: 200 })
+      }
+      if (requestUrl.startsWith('http://localhost:3000/nfc-bridge/api/scans')) {
+        const params = new URL(requestUrl).searchParams
+        if (params.has('tail')) return new Response(JSON.stringify({ events: [], next_cursor: 0, has_more: false }), { status: 200 })
+        const after = Number(params.get('after'))
+        return new Response(JSON.stringify({ events: [], next_cursor: after, has_more: false }), { status: 200 })
+      }
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true }), { status: 200 })
+      }
+      throw new Error(`Unexpected workflow retry request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetcher)
+    render(<App />)
+
+    await waitFor(() => expect(workflowAttempts).toBeGreaterThanOrEqual(2), { timeout: 3000 })
+    expect(await screen.findByText('Ready for access')).toBeTruthy()
   })
 
   it('shows actual station and controller state without claiming unreported physical position', async () => {
@@ -247,6 +520,10 @@ describe('Cabinet real NFC bridge mode', () => {
         return new Response(JSON.stringify({ error: 'Django rejected final transition.' }), { status: 409 })
       }
       if (requestUrl.startsWith('http://localhost:3000/nfc-bridge/api/scans')) {
+        const scanUrl = new URL(requestUrl)
+        if (scanUrl.searchParams.has('tail')) {
+          return new Response(JSON.stringify({ events: [], next_cursor: 0, has_more: false }), { status: 200 })
+        }
         scanPolls += 1
         const events = scanPolls < 2 ? [] : [{
           event_id: 1,
@@ -256,7 +533,7 @@ describe('Cabinet real NFC bridge mode', () => {
           student_id: 'HW-001',
           role: 'student',
         }]
-        const after = Number(new URL(requestUrl).searchParams.get('after'))
+        const after = Number(scanUrl.searchParams.get('after'))
         return new Response(JSON.stringify({
           events,
           next_cursor: events.length ? 1 : after,
@@ -472,7 +749,11 @@ describe('Cabinet real NFC bridge mode', () => {
         throw new Error(`Unexpected workflow command: ${request.command}`)
       }
       if (requestUrl.startsWith('http://localhost:3000/nfc-bridge/api/scans')) {
-        const after = Number(new URL(requestUrl).searchParams.get('after'))
+        const scanParams = new URL(requestUrl).searchParams
+        if (scanParams.has('tail')) {
+          return new Response(JSON.stringify({ events: [], next_cursor: 0, has_more: false }), { status: 200 })
+        }
+        const after = Number(scanParams.get('after'))
         const events = closeWorkflowStarted && !memberScanned ? [{
           event_id: 2,
           uid: openingMember.uid,

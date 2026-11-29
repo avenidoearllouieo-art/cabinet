@@ -1,7 +1,9 @@
 """No physical serial access: exercise Phase 1 with deterministic serial doubles."""
 import threading
+import tempfile
 import unittest
 from collections import deque
+from pathlib import Path
 from unittest.mock import patch
 
 from motor_controller import (
@@ -150,17 +152,22 @@ class ConnectionTests(unittest.TestCase):
         self.assertFalse(any(frame.startswith(b'CMD,') for frame in port.writes))
 
     def test_worker_backoff_and_shutdown_are_interruptible(self):
-        controller = self.controller()
-        delays = []
+        with tempfile.TemporaryDirectory() as state_directory:
+            controller = SerialMotorController(
+                device='/dev/serial/by-id/mock-bench',
+                state_path=Path(state_directory) / 'motor-state.json',
+            )
 
-        def wait(delay):
-            delays.append(delay)
-            if len(delays) == 7:
-                controller._stop.set()
+            delays = []
 
-        with patch.object(controller, '_connect_locked', return_value=False), patch.object(controller._stop, 'wait', side_effect=wait):
-            controller._connection_loop()
-        self.assertEqual(delays, [1, 2, 4, 8, 15, 15, 15])
+            def wait(delay):
+                delays.append(delay)
+                if len(delays) == 7:
+                    controller._stop.set()
+
+            with patch.object(controller, '_connect_locked', return_value=False), patch.object(controller._stop, 'wait', side_effect=wait):
+                controller._connection_loop()
+            self.assertEqual(delays, [1, 2, 4, 8, 15, 15, 15])
 
     def test_start_is_idempotent_and_close_joins_worker(self):
         port = FakeSerial()
