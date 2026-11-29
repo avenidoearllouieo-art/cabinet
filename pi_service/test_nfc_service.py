@@ -1,3 +1,4 @@
+import email.message
 import json
 import hashlib
 import http.client
@@ -41,12 +42,20 @@ from nfc_service import (
 from reader_adapters import EvdevNFCReader, ReaderUnavailable, UIDKeyParser, build_key_map
 from motor_controller import MotorCommandResult, MotorOutcome, SerialMotorController
 from workflow_timing import (
-    INGRESS_AGE_HEADER, INGRESS_FORWARDED_AT_HEADER, WORKFLOW_EXPIRED_CODE, WorkflowIngressClock,
+    INGRESS_AGE_HEADER, INGRESS_FORWARDED_AT_HEADER, WORKFLOW_EXPIRED_CODE,
+    IngressExpired, IngressTimingError, WorkflowIngressClock,
 )
 
 
 def workflow_uuid(identifier):
     return str(UUID(bytes=hashlib.sha256(str(identifier).encode()).digest()[:16], version=4))
+
+
+def workflow_timing_headers(age='0.000', forwarded_at=None):
+    headers = email.message.Message()
+    headers[INGRESS_AGE_HEADER] = age
+    headers[INGRESS_FORWARDED_AT_HEADER] = f'{time.time() if forwarded_at is None else forwarded_at:.3f}'
+    return headers
 
 
 class FakeVerifier:
@@ -1668,15 +1677,89 @@ class NFCBridgeHTTPTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 403)
                 workflow.assert_not_called()
 
+    def test_boot_clock_sync_before_first_valid_request_does_not_latch_ingress(self):
+        unsynchronized_wall = time.time() - 30
+        with patch('workflow_timing.time.time', return_value=unsynchronized_wall):
+            clock = WorkflowIngressClock()
+        self.assertIsNone(clock._baseline)
+
+        deadline = clock.deadline(workflow_timing_headers())
+
+        self.assertIsNotNone(clock._baseline)
+        self.assertGreater(deadline, time.monotonic())
+        self.assertFalse(clock._clock_fault)
+
+    def test_concurrent_timing_requests_are_serialized(self):
+        clock = WorkflowIngressClock()
+
+        class LockProbe:
+            def __init__(self):
+                self.lock = threading.Lock()
+                self.stats_lock = threading.Lock()
+                self.active = 0
+                self.max_active = 0
+                self.entries = 0
+
+            def __enter__(self):
+                self.lock.acquire()
+                with self.stats_lock:
+                    self.active += 1
+                    self.entries += 1
+                    self.max_active = max(self.max_active, self.active)
+                time.sleep(0.002)
+                return self
+
+            def __exit__(self, _exception_type, _exception, _traceback):
+                with self.stats_lock:
+                    self.active -= 1
+                self.lock.release()
+
+        lock_probe = LockProbe()
+        clock._lock = lock_probe
+        headers = workflow_timing_headers()
+        start = threading.Barrier(8)
+
+        def request_deadline():
+            start.wait(timeout=2)
+            return clock.deadline(headers)
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            deadlines = list(executor.map(lambda _index: request_deadline(), range(8)))
+
+        self.assertEqual(lock_probe.entries, 8)
+        self.assertEqual(lock_probe.max_active, 1)
+        self.assertTrue(all(deadline > time.monotonic() for deadline in deadlines))
+
+    def test_invalid_first_timing_does_not_establish_clock_baseline(self):
+        clock = WorkflowIngressClock()
+
+        for headers in (email.message.Message(), workflow_timing_headers(age='NaN')):
+            with self.subTest(headers=headers), self.assertRaises(IngressTimingError):
+                clock.deadline(headers)
+            self.assertIsNone(clock._baseline)
+
+        clock.deadline(workflow_timing_headers())
+        self.assertIsNotNone(clock._baseline)
+
+    def test_expired_first_timing_does_not_establish_clock_baseline(self):
+        clock = WorkflowIngressClock()
+
+        with self.assertRaises(IngressExpired):
+            clock.deadline(workflow_timing_headers(age='10.000'))
+
+        self.assertIsNone(clock._baseline)
+        clock.deadline(workflow_timing_headers())
+        self.assertIsNotNone(clock._baseline)
+
     def test_clock_step_latches_ingress_closed(self):
-        payload = {'command': 'finish_open', 'station': 'Station 1'}
+        self.service.workflow_clock.deadline(workflow_timing_headers())
         with patch.object(self.service.verifier, 'workflow', create=True) as workflow:
             with patch('workflow_timing.time.time', return_value=time.time() - 1):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
-                    self.post_json('/cabinet/workflow', payload)
+                    self.post_json('/cabinet/workflow', {'command': 'finish_open', 'station': 'Station 1'})
                 self.assertEqual(caught.exception.code, 403)
             with self.assertRaises(urllib.error.HTTPError) as caught:
-                self.post_json('/cabinet/workflow', payload)
+                self.post_json('/cabinet/workflow', {'command': 'finish_open', 'station': 'Station 1'})
             self.assertEqual(caught.exception.code, 403)
             workflow.assert_not_called()
 
