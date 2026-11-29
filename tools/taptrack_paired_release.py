@@ -520,6 +520,7 @@ def build_candidate(source: Path, output_directory: Path, python: str, suffix: s
             environment.update(
                 {
                     "NPM_CONFIG_USERCONFIG": str(npm_config),
+                    "NPM_CONFIG_GLOBALCONFIG": str(npm_config),
                     "VITE_DJANGO_API_BASE_URL": "/api",
                     "VITE_NFC_BRIDGE_URL": "/nfc-bridge/api/scans",
                     "VITE_DJANGO_SERVER_URL": "http://127.0.0.1:8000",
@@ -532,6 +533,8 @@ def build_candidate(source: Path, output_directory: Path, python: str, suffix: s
                     "--no-audit",
                     "--no-fund",
                     "--userconfig",
+                    str(npm_config),
+                    "--globalconfig",
                     str(npm_config),
                     "--registry",
                     "https://registry.npmjs.org/",

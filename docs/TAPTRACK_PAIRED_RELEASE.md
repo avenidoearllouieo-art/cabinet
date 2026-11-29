@@ -254,8 +254,8 @@ sudo bash -euo pipefail -c '
   find . -type d -exec chmod 0700 {} +
   find . -type f -exec chmod 0600 {} +
 ' bash "$BACKUP"
-sudo test "$(stat -c '%a:%U:%G' "$BACKUP")" = '700:root:root'
-sudo test "$(stat -c '%a:%U:%G' "$BACKUP/SHA256SUMS")" = '600:root:root'
+sudo test "$(sudo stat -c '%a:%U:%G' "$BACKUP")" = '700:root:root'
+sudo test "$(sudo stat -c '%a:%U:%G' "$BACKUP/SHA256SUMS")" = '600:root:root'
 ```
 
 `SHA256SUMS` is created after enumerating the other backup files and is explicitly excluded from its own input. It is not self-hashed. Verify the list with `cd "$BACKUP" && sha256sum --strict -c SHA256SUMS`; do not print DB, event, or journal contents.
@@ -394,10 +394,10 @@ CABINET_ORIGIN=https://192.168.1.45:5177
 CABINET_USER='<existing-kiosk-username>'
 LOCAL_INDEX=$(mktemp)
 chmod 0600 "$LOCAL_INDEX"
-wait_http "$CABINET_ORIGIN/" --resolve 192.168.1.45:5177:127.0.0.1 \
+wait_http "$CABINET_ORIGIN/" --connect-to 192.168.1.45:5177:127.0.0.1:5177 \
   --noproxy '*' --user "$CABINET_USER"
 curl --fail --silent --show-error --connect-timeout 2 --max-time 10 \
-  --resolve 192.168.1.45:5177:127.0.0.1 --noproxy '*' --user "$CABINET_USER" \
+  --connect-to 192.168.1.45:5177:127.0.0.1:5177 --noproxy '*' --user "$CABINET_USER" \
   --output "$LOCAL_INDEX" "$CABINET_ORIGIN/"
 cmp --silent "$LOCAL_INDEX" \
   "/home/taptrack/taptrack-releases/$RELEASE/cabinet/dist/index.html"
@@ -406,7 +406,7 @@ LOCAL_INDEX=''
 trap - ERR INT TERM
 ```
 
-The HTTPS check preserves the original `192.168.1.45` Host and TLS SNI while `--resolve` maps the connection locally to `127.0.0.1`; `--noproxy '*'` prevents an inherited proxy from routing it elsewhere. Certificate verification remains enabled. `curl --user "$CABINET_USER"` prompts for the existing Basic Auth password; do not put it in shell history. In the authenticated Cabinet browser, confirm the index and every referenced JS/CSS request return successfully. Confirm certificate, origin, authentication, systemd user, and Nginx config/prefix are unchanged. Never request scans from cursor zero or print scan payloads; the tail and follow-up checks above assert emptiness while revealing no historical NFC identities. Do not actuate the cabinet.
+The HTTPS check preserves the original `192.168.1.45` Host and TLS identity while curl's `--connect-to` maps the TCP connection locally to `127.0.0.1:5177`; `--noproxy '*'` prevents an inherited proxy from routing it elsewhere. Certificate verification remains enabled. `curl --user "$CABINET_USER"` prompts for the existing Basic Auth password; do not put it in shell history. In the authenticated Cabinet browser, confirm the index and every referenced JS/CSS request return successfully. Confirm certificate, origin, authentication, systemd user, and Nginx config/prefix are unchanged. Never request scans from cursor zero or print scan payloads; the tail and follow-up checks above assert emptiness while revealing no historical NFC identities. Do not actuate the cabinet.
 
 Verify the active NFC process still has actuation false and the controller disarmed. Verify DB path/history and journal path/content remain present and unchanged by deployment.
 
