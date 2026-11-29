@@ -440,10 +440,12 @@ class SerialMotorController:
                 and motion == 'IDLE'
                 and not safety['stop_latched']
                 and not any(safety['open_inputs'].values())
+                and not any(safety.get('close_inputs', {}).values())
                 and self._resume_safety is not None
                 and self._resume_safety.get('motion') == 'IDLE'
                 and not self._resume_safety.get('stop_latched')
                 and self._resume_safety.get('open_inputs') == safety['open_inputs']
+                and self._resume_safety.get('close_inputs') == safety.get('close_inputs')
             )
             for station, is_open in safety['open_inputs'].items():
                 if is_open:
@@ -451,7 +453,17 @@ class SerialMotorController:
                         f'{station} OPEN limit input {self._limit_gpio(station)} is open; '
                         'target may be reached or the NC circuit may be broken.'
                     )
-                    if not self._block_station_for_limit(station, reason):
+                    if not self._block_station_for_limit(station, reason, action='OPEN'):
+                        self._unknown = True
+                        self._fault_code = 'STATE_PERSISTENCE_FAILED'
+                        self._recovery_reason = 'Could not persist limit status; controller remains disarmed.'
+            for station, is_open in safety.get('close_inputs', {}).items():
+                if is_open:
+                    reason = (
+                        f'{station} CLOSE limit input is open; '
+                        'target may be reached or the NC circuit may be broken.'
+                    )
+                    if not self._block_station_for_limit(station, reason, action='CLOSE'):
                         self._unknown = True
                         self._fault_code = 'STATE_PERSISTENCE_FAILED'
                         self._recovery_reason = 'Could not persist limit status; controller remains disarmed.'
@@ -952,10 +964,40 @@ class SerialMotorController:
 
             if status == 'ABORTED':
                 if expected_index != 2 or len(fields) != 7 or fields[6] not in (
-                    'STOP_LATCHED', 'LIMIT_INPUT_OPEN', 'TARGET_LIMIT_OPEN'
+                    'STOP_LATCHED', 'LIMIT_INPUT_OPEN', 'TARGET_LIMIT_OPEN', 'MOTION_TIMEOUT'
                 ):
                     raise _ProtocolError('Malformed or out-of-order safety abort.')
                 responses.append(raw.decode('ascii').rstrip('\n'))
+                if fields[6] == 'MOTION_TIMEOUT':
+                    reason = (
+                        'ESP32 movement timed out; physical position is unknown and '
+                        'operator safety recovery is required.'
+                    )
+                    self._latch(reason, fault_code='MOTOR_MOVEMENT_TIMEOUT')
+                    positions = dict(self._state.get('station_positions') or {})
+                    positions[station or 'unknown station'] = {
+                        'status': 'unknown',
+                        'reason': reason,
+                        'transaction_id': transaction_id,
+                        'esp32_session': session_id,
+                    }
+                    persisted = self._persist_state(
+                        station_positions=positions,
+                        esp32_last_transaction=transaction_id,
+                        pending_movement={
+                            'station': station or 'unknown station',
+                            'action': self._action_for_command(command),
+                            'transaction_id': transaction_id,
+                            'esp32_session': session_id,
+                            'outcome': 'aborted_motion_timeout',
+                        },
+                    )
+                    if not persisted:
+                        self._latch(
+                            'Movement timed out and persistent transaction state could not be saved.',
+                            fault_code='STATE_PERSISTENCE_FAILED',
+                        )
+                    return MotorOutcome.UNCERTAIN
                 if fields[6] == 'TARGET_LIMIT_OPEN':
                     if self.bench_mode != 'four_limits' or station is None:
                         raise _ProtocolError('Unexpected target limit response outside four-limit mode.')

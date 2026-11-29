@@ -296,6 +296,34 @@ class SerialMotorControllerTests(unittest.TestCase):
         self.assertNotIn('Station 1', controller.status_snapshot()['blocked_stations'])
         self.assertEqual(sum(frame.startswith(b'CMD,') for frame in serial_port.writes), 2)
 
+    def test_motion_timeout_is_uncertain_persisted_and_never_replayed(self):
+        serial_port = FakeSerial(bench_mode='four_limits', command_responses=(
+            response(SESSION, 1, 'ACCEPTED', '1'),
+            response(SESSION, 1, 'BUSY', '1'),
+            response(SESSION, 1, 'ABORTED', '1', 'MOTION_TIMEOUT'),
+        ))
+        controller = self.four_limit_controller(serial_port)
+        self.arm_for_bench_test(controller)
+
+        result = controller.command('Station 1', 'OPEN')
+        snapshot = controller.status_snapshot()
+        pending = snapshot['persistent_state']['pending_movement']
+
+        self.assertEqual(result.outcome, MotorOutcome.UNCERTAIN)
+        self.assertTrue(result.command_transmitted)
+        self.assertFalse(controller.armed)
+        self.assertEqual(snapshot['fault_code'], 'MOTOR_MOVEMENT_TIMEOUT')
+        self.assertEqual(snapshot['persistent_state']['station_positions']['Station 1']['status'], 'unknown')
+        self.assertEqual(pending['transaction_id'], 1)
+        self.assertEqual(pending['outcome'], 'aborted_motion_timeout')
+        self.assertIsNone(snapshot['persistent_state']['last_completed_transaction'])
+
+        writes_before_retry = list(serial_port.writes)
+        retry = controller.command('Station 1', 'OPEN')
+        self.assertEqual(retry.outcome, MotorOutcome.UNCERTAIN)
+        self.assertFalse(retry.command_transmitted)
+        self.assertEqual(serial_port.writes, writes_before_retry)
+
     def test_endpoint_reverse_required_is_terminal_and_not_retried(self):
         serial_port = FakeSerial(bench_mode='four_limits', command_responses=(
             response(SESSION, 1, 'REJECTED', '2', 'ENDPOINT_REVERSE_REQUIRED'),
