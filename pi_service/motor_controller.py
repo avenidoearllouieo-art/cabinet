@@ -6,15 +6,18 @@ protection, physical position feedback, or production safety.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import re
+import tempfile
 import secrets
 import threading
 import time
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Callable
 
 
@@ -31,6 +34,15 @@ MAX_FRAME_BYTES = 96
 MAX_TRANSACTION_ID = 0xFFFFFFFF
 logger = logging.getLogger(__name__)
 
+BENCH_MODES = {'open_only', 'bidirectional', 'four_limits'}
+
+
+def configured_bench_mode() -> str:
+    mode = os.environ.get('TAPTRACK_MOTOR_BENCH_MODE', 'open_only').strip().lower()
+    if mode not in BENCH_MODES:
+        raise RuntimeError('TAPTRACK_MOTOR_BENCH_MODE must be open_only, bidirectional, or four_limits.')
+    return mode
+
 COMMANDS = {
     ('Station 1', 'OPEN'): '1',
     ('Station 1', 'CLOSE'): '2',
@@ -38,7 +50,7 @@ COMMANDS = {
     ('Station 2', 'CLOSE'): '4',
 }
 VALID_REASONS = {'BUSY', 'BAD_COMMAND', 'STALE_SESSION', 'STALE_TRANSACTION', 'DUPLICATE_TRANSACTION'}
-VALID_REASONS |= {'BENCH_OPEN_ONLY', 'STOP_LATCHED', 'TARGET_LIMIT_ACTIVE'}
+VALID_REASONS |= {'BENCH_OPEN_ONLY', 'STOP_LATCHED', 'TARGET_LIMIT_ACTIVE', 'ENDPOINT_REVERSE_REQUIRED'}
 SESSION_PATTERN = re.compile(r'^[0-9a-f]{16}$')
 NONCE_PATTERN = re.compile(r'^[0-9a-f]{16}$')
 TRANSACTION_PATTERN = re.compile(r'^[1-9][0-9]{0,9}$')
@@ -93,14 +105,14 @@ class SerialMotorController:
         response_timeout: float | None = None,
         serial_instance=None,
         serial_factory: Callable | None = None,
+        state_path: str | os.PathLike | None = None,
     ) -> None:
         self.device = device or os.environ.get('TAPTRACK_MOTOR_SERIAL_DEVICE', '').strip()
         self.baud_rate = baud_rate if baud_rate is not None else int(
             os.environ.get('TAPTRACK_MOTOR_BAUD_RATE', str(DEFAULT_BAUD_RATE))
         )
-        self.response_timeout = response_timeout if response_timeout is not None else float(
-            os.environ.get('TAPTRACK_MOTOR_RESPONSE_TIMEOUT_SECONDS', str(DEFAULT_RESPONSE_TIMEOUT_SECONDS))
-        )
+        self.response_timeout = response_timeout if response_timeout is not None else float(os.environ.get('TAPTRACK_MOTOR_RESPONSE_TIMEOUT_SECONDS', str(DEFAULT_RESPONSE_TIMEOUT_SECONDS)))
+        self.bench_mode = configured_bench_mode()
         if not self.device and serial_instance is None and serial_factory is None:
             raise ValueError('A serial device path is required.')
         if self.baud_rate <= 0 or not math.isfinite(self.response_timeout) or self.response_timeout <= 0:
@@ -108,6 +120,18 @@ class SerialMotorController:
 
         self._serial = serial_instance
         self._serial_factory = serial_factory
+        configured_state_path = state_path or os.environ.get('TAPTRACK_MOTOR_STATE_PATH')
+        self._test_state_directory = None
+        if configured_state_path:
+            self.state_path = Path(configured_state_path)
+        elif serial_instance is not None or serial_factory is not None:
+            self._test_state_directory = tempfile.TemporaryDirectory(prefix='taptrack-motor-test-')
+            self.state_path = Path(self._test_state_directory.name) / 'motor-state.json'
+        else:
+            self.state_path = Path('/var/lib/taptrack/motor-state.json')
+        self._state_load_status = 'loading'
+        self._state = self._load_state()
+        self._startup_state_condition = self._state_load_status
         self._lock = threading.Lock()
         self._session_id: str | None = None
         self._next_transaction_id = 1
@@ -117,17 +141,108 @@ class SerialMotorController:
         self._communication_ready = False
         self._connection_state = 'disconnected'
         self._safety = None
+        self._resume_candidate = False
+        self._resume_safety = None
         self._health_checked_at: float | None = None
         self._fault_session_id = None
         self._recovery_reason = 'Physical position is unknown after service startup; operator recovery is required.'
+        self._fault_code = 'PHYSICAL_POSITION_UNKNOWN'
+        persisted_fault = self._state.get('unresolved_safety_fault')
+        if isinstance(persisted_fault, dict):
+            code = persisted_fault.get('code')
+            reason = persisted_fault.get('reason')
+            if isinstance(code, str) and code and isinstance(reason, str) and reason:
+                self._fault_code = code
+                self._recovery_reason = reason
+        if self._state.get('pending_movement') is not None:
+            self._latch(
+                'Interrupted movement was recorded before the previous process stopped; manual safety recovery is required.',
+                fault_code='INTERRUPTED_MOVEMENT',
+            )
         self._stop = threading.Event()
         self._worker = None
+
+    def _load_state(self) -> dict:
+        try:
+            if not self.state_path.exists():
+                self._state_load_status = 'missing'
+                return self._default_state()
+            raw = json.loads(self.state_path.read_text(encoding='utf-8'))
+            if not isinstance(raw, dict) or raw.get('schema') != 1:
+                self._state_load_status = 'corrupt_or_outdated'
+                return self._default_state()
+            state = self._default_state()
+            state.update(raw)
+            if (
+                not isinstance(state.get('station_positions'), dict)
+                or not isinstance(state.get('station_faults'), dict)
+                or not isinstance(state.get('clean_shutdown'), bool)
+                or (state.get('pending_movement') is not None and not isinstance(state.get('pending_movement'), dict))
+                or (state.get('unresolved_safety_fault') is not None and not isinstance(state.get('unresolved_safety_fault'), dict))
+            ):
+                self._state_load_status = 'corrupt_or_outdated'
+                return self._default_state()
+            self._state_load_status = 'loaded'
+            return state
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            self._state_load_status = 'corrupt_or_unreadable'
+            logger.warning('motor_state_load_failed path=%s; using fail-safe state', self.state_path)
+            return self._default_state()
+
+    @staticmethod
+    def _default_state() -> dict:
+        return {
+            'schema': 1,
+            'clean_shutdown': False,
+            'station_positions': {},
+            'station_faults': {},
+            'last_completed_transaction': None,
+            'esp32_last_transaction': None,
+            'pending_movement': None,
+            'esp32_session': None,
+            'unresolved_safety_fault': None,
+        }
+
+    def _persist_state(self, **changes) -> bool:
+        state = dict(self._state)
+        state.update(changes)
+        state['schema'] = 1
+        if state == self._state:
+            return True
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary_name = tempfile.mkstemp(prefix='.motor-state-', dir=str(self.state_path.parent))
+            try:
+                with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                    json.dump(state, handle, sort_keys=True)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary_name, self.state_path)
+                if os.name == 'posix':
+                    directory_fd = os.open(self.state_path.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
+            except Exception:
+                try:
+                    os.unlink(temporary_name)
+                except OSError:
+                    pass
+                raise
+            self._state = state
+            self._state_load_status = 'loaded'
+            return True
+        except OSError:
+            logger.exception('motor_state_persist_failed path=%s', self.state_path)
+            return False
 
     def start(self) -> None:
         """Start communication only. This never arms or dispatches a command."""
         with self._lock:
             if self._worker is not None or self._closed:
                 return
+            self._persist_state(clean_shutdown=False)
             self._worker = threading.Thread(target=self._connection_loop, name='motor-connection', daemon=True)
             self._worker.start()
 
@@ -148,20 +263,101 @@ class SerialMotorController:
             attempt = 0 if connected else attempt + 1
             self._stop.wait(delay)
 
-    def _latch(self, reason: str) -> None:
+    def _latch(self, reason: str, *, fault_code: str = 'SAFETY_FAULT') -> None:
         if not self._unknown or self._fault_session_id is None:
             self._fault_session_id = self._session_id
+        existing = self._recovery_reason or ''
+        preserve_existing = bool(
+            self._unknown
+            and existing
+            and self._fault_code not in (None, 'PHYSICAL_POSITION_UNKNOWN')
+            and existing != reason
+        )
+        persisted_related = (self._state.get('unresolved_safety_fault') or {}).get('related_faults')
+        related_faults = [
+            item for item in persisted_related
+            if isinstance(item, dict)
+            and isinstance(item.get('code'), str)
+            and isinstance(item.get('reason'), str)
+        ] if isinstance(persisted_related, list) else []
+        if preserve_existing:
+            observation = {'code': fault_code, 'reason': reason}
+            if observation not in related_faults:
+                related_faults = (related_faults + [observation])[-8:]
+        else:
+            self._recovery_reason = reason
+            self._fault_code = fault_code
         self._unknown = True
-        self._recovery_reason = reason
+        unresolved_fault = {
+            'code': self._fault_code,
+            'reason': self._recovery_reason,
+            'esp32_session': self._session_id,
+        }
+        if related_faults:
+            unresolved_fault['related_faults'] = related_faults
+        self._persist_state(unresolved_safety_fault=unresolved_fault)
 
     def _latch_stop(self, reason: str) -> None:
         if self._safety is not None:
             self._safety['stop_latched'] = True
-        self._latch(reason)
+        self._latch(reason, fault_code='EMERGENCY_STOP')
 
-    def _disconnect(self) -> None:
-        if not self._unknown:
-            self._latch('Serial connection lost; manual safety recovery required.')
+    @staticmethod
+    def _limit_gpio(station: str) -> str:
+        return {'Station 1': 'GPIO15', 'Station 2': 'GPIO17'}.get(station, 'unknown GPIO')
+
+    @staticmethod
+    def _action_for_command(command: str) -> str:
+        return {'1': 'OPEN', '2': 'CLOSE', '3': 'OPEN', '4': 'CLOSE'}.get(command, 'unknown-direction')
+
+    def _block_station_for_limit(
+        self,
+        station: str,
+        reason: str,
+        *,
+        transaction_id: int | None = None,
+        session_id: str | None = None,
+        action: str | None = None,
+    ) -> bool:
+        faults = dict(self._state.get('station_faults') or {})
+        fault = {
+            'code': 'LIMIT_INPUT_OPEN',
+            'reason': reason,
+        }
+        if self.bench_mode == 'open_only':
+            fault['gpio'] = self._limit_gpio(station)
+        elif action is not None:
+            fault['endpoint'] = action
+        faults.setdefault(station, fault)
+        positions = dict(self._state.get('station_positions') or {})
+        positions[station] = {'status': 'unknown', 'reason': reason}
+        if transaction_id is not None:
+            faults[station] = {
+                **faults[station],
+                'transaction_id': transaction_id,
+                'esp32_session': session_id,
+            }
+        pending = None if transaction_id is not None else self._state.get('pending_movement')
+        return self._persist_state(
+            station_faults=faults,
+            station_positions=positions,
+            esp32_last_transaction=transaction_id if transaction_id is not None else self._state.get('esp32_last_transaction'),
+            pending_movement=pending,
+        )
+
+    def _disconnect(self, *, intentional: bool = False) -> None:
+        can_resume = (
+            not self._unknown
+            and self._state.get('pending_movement') is None
+            and self._safety is not None
+        )
+        self._resume_candidate = can_resume and not intentional
+        self._resume_safety = dict(self._safety) if self._resume_candidate else None
+        if not self._unknown and not intentional:
+            self._latch(
+                'Serial communication interrupted; reconnecting. Physical readiness remains unverified.',
+                fault_code='SERIAL_COMMUNICATION_INTERRUPTED',
+            )
         self._communication_ready = False
         self._connection_state = 'disconnected'
         self._safety = None
@@ -178,16 +374,29 @@ class SerialMotorController:
         self._write_frame(port, f'STATUS,2,{nonce}\n'.encode('ascii'), deadline=deadline)
         read_deadline = time.monotonic() + self.response_timeout if deadline is None else deadline
         fields = self._decode_fields(self._read_frame(port, read_deadline))
-        if (len(fields) != 10 or fields[:2] != ['STATE', '2']
-                or fields[2:4] != [session, nonce] or fields[9] != 'BENCH_OPEN_ONLY'
+        expected_length, capability = {
+            'open_only': (10, 'BENCH_OPEN_ONLY'),
+            'bidirectional': (10, 'BENCH_BIDIRECTIONAL'),
+            'four_limits': (13, 'BENCH_NC_ENDPOINT'),
+        }[self.bench_mode]
+        if (len(fields) != expected_length or fields[:2] != ['STATE', '2']
+                or fields[2:4] != [session, nonce] or fields[-1] != capability
                 or fields[5] not in ('IDLE', 'MOVING', 'DRAINING')
-                or any(value not in ('0', '1') for value in fields[6:9])
+                or any(value not in ('0', '1') for value in fields[6:-1])
                 or not (TRANSACTION_PATTERN.fullmatch(fields[4]) or fields[4] == '0')
                 or int(fields[4]) > MAX_TRANSACTION_ID):
-            raise _ProtocolError('Missing, incompatible, or uncorrelated OPEN-only safety status.')
-        return dict(last_transaction=int(fields[4]), motion=fields[5],
-                    stop_latched=fields[6] == '1',
-                    open_inputs={'Station 1': fields[7] == '1', 'Station 2': fields[8] == '1'})
+            raise _ProtocolError('Missing, incompatible, or uncorrelated motor safety status.')
+        safety = {
+            'last_transaction': int(fields[4]),
+            'motion': fields[5],
+            'stop_latched': fields[6] == '1',
+            'open_inputs': {'Station 1': fields[7] == '1', 'Station 2': fields[8] == '1'},
+            'limit_abort_latched': False,
+        }
+        if self.bench_mode == 'four_limits':
+            safety['close_inputs'] = {'Station 1': fields[9] == '1', 'Station 2': fields[10] == '1'}
+            safety['limit_abort_latched'] = fields[11] == '1'
+        return safety
 
     def _connect_locked(self) -> bool:
         self._connection_state = 'connecting'
@@ -198,17 +407,89 @@ class SerialMotorController:
             safety = self._read_safety(port, session)
             if safety['last_transaction'] != last or safety['motion'] != motion:
                 raise _ProtocolError('ESP32 state changed during status exchange.')
-            if self._session_id is not None and (
-                    session != self._session_id or last != self._next_transaction_id - 1):
-                self._latch('ESP32 session or transaction history changed; safety recovery required.')
+            expected_session = self._session_id or self._state.get('esp32_session')
+            expected_transaction = (
+                self._next_transaction_id - 1
+                if self._session_id is not None
+                else self._state.get('esp32_last_transaction')
+            )
+            if expected_session is not None:
+                if session != expected_session:
+                    self._latch(
+                        'ESP32 restarted or session changed; continuity could not be established.',
+                        fault_code='ESP32_SESSION_CHANGED',
+                    )
+                elif expected_transaction is not None and last != expected_transaction and self._state.get('pending_movement') is None:
+                    self._latch(
+                        'ESP32 transaction history changed; continuity could not be established.',
+                        fault_code='TRANSACTION_HISTORY_CHANGED',
+                    )
+            persisted_pending = self._state.get('pending_movement')
+            if persisted_pending is not None:
+                self._latch(
+                    'Interrupted movement was recorded before the previous process stopped; manual safety recovery is required.',
+                    fault_code='INTERRUPTED_MOVEMENT',
+                )
+            resume_continuity = bool(
+                self._resume_candidate
+                and persisted_pending is None
+                and expected_session is not None
+                and session == expected_session
+                and expected_transaction is not None
+                and last == expected_transaction
+                and motion == 'IDLE'
+                and not safety['stop_latched']
+                and not any(safety['open_inputs'].values())
+                and self._resume_safety is not None
+                and self._resume_safety.get('motion') == 'IDLE'
+                and not self._resume_safety.get('stop_latched')
+                and self._resume_safety.get('open_inputs') == safety['open_inputs']
+            )
+            for station, is_open in safety['open_inputs'].items():
+                if is_open:
+                    reason = (
+                        f'{station} OPEN limit input {self._limit_gpio(station)} is open; '
+                        'target may be reached or the NC circuit may be broken.'
+                    )
+                    if not self._block_station_for_limit(station, reason):
+                        self._unknown = True
+                        self._fault_code = 'STATE_PERSISTENCE_FAILED'
+                        self._recovery_reason = 'Could not persist limit status; controller remains disarmed.'
             self._session_id = session
             self._next_transaction_id = last + 1
+            state_persisted = self._persist_state(
+                clean_shutdown=False,
+                esp32_session=session,
+                esp32_last_transaction=last,
+                pending_movement=persisted_pending,
+                unresolved_safety_fault=None if resume_continuity else self._state.get('unresolved_safety_fault'),
+                last_resolved_fault=(self._state.get('unresolved_safety_fault') if resume_continuity
+                                     else self._state.get('last_resolved_fault')),
+            )
+            if not state_persisted:
+                self._latch(
+                    'Persistent motor state could not be saved; controller remains disarmed.',
+                    fault_code='STATE_PERSISTENCE_FAILED',
+                )
+                resume_continuity = False
+            if resume_continuity:
+                self._unknown = False
+                self._fault_session_id = None
+                self._recovery_reason = None
+                self._fault_code = None
+            self._resume_candidate = False
+            self._resume_safety = None
             if self._unknown and self._fault_session_id is None:
                 self._fault_session_id = session
             self._safety = safety
             self._health_checked_at = time.monotonic()
             if safety['stop_latched']:
                 self._latch('Emergency stop circuit open or stop latched: STOP_LATCHED.')
+            elif safety['limit_abort_latched']:
+                self._latch(
+                    'ESP32 reports a latched NC limit fault; safety recovery is required.',
+                    fault_code='LIMIT_INPUT_OPEN',
+                )
             elif motion != 'IDLE' or last >= MAX_TRANSACTION_ID:
                 self._latch('ESP32 not safely idle or transaction IDs exhausted; safety recovery required.')
             self._communication_ready = True
@@ -224,20 +505,39 @@ class SerialMotorController:
     def status_snapshot(self) -> dict:
         # Only publish cached state; HTTP status calls never wait for serial I/O.
         safety = self._safety if self._communication_ready else None
-        return {
+        snapshot = {
             'communication_ready': self._communication_ready,
             'safety_recovery_required': self._unknown,
             'recovery_reason': self._recovery_reason if self._unknown else None,
-            'bench_mode': 'open_only', 'close_available': False,
+            'bench_mode': self.bench_mode,
+            'close_available': self.bench_mode in ('bidirectional', 'four_limits'),
             'stop_latched': safety['stop_latched'] if safety else None,
             'open_inputs': dict(safety['open_inputs']) if safety else None,
             'physical_movement_verified': False,
+            'fault_code': self._fault_code,
+            'blocked_stations': dict(self._state.get('station_faults') or {}),
+            'persistent_state': {
+                'path': str(self.state_path),
+                'load_status': self._startup_state_condition,
+                'clean_shutdown': bool(self._state.get('clean_shutdown')),
+                'esp32_session': self._state.get('esp32_session'),
+                'esp32_last_transaction': self._state.get('esp32_last_transaction'),
+                'last_completed_transaction': self._state.get('last_completed_transaction'),
+                'pending_movement': self._state.get('pending_movement'),
+                'station_positions': dict(self._state.get('station_positions') or {}),
+                'blocked_stations': dict(self._state.get('station_faults') or {}),
+                'unresolved_safety_fault': self._state.get('unresolved_safety_fault'),
+            },
         }
+        if self.bench_mode == 'four_limits':
+            snapshot['close_inputs'] = dict(safety['close_inputs']) if safety else None
+            snapshot['limit_abort_latched'] = safety['limit_abort_latched'] if safety else None
+        return snapshot
 
     def command(self, station: str, action: str, *, deadline: float | None = None) -> MotorCommandResult:
         command = self._resolve_command(station, action)
         normalized_action = action.strip().upper()
-        if normalized_action == 'CLOSE':
+        if normalized_action == 'CLOSE' and self.bench_mode == 'open_only':
             return self._result(station, normalized_action, '', MotorOutcome.REJECTED, error=CLOSE_UNAVAILABLE)
         if deadline is None:
             deadline = time.monotonic() + OPEN_PRECHECK_SECONDS
@@ -258,6 +558,13 @@ class SerialMotorController:
                     station, normalized_action, command, MotorOutcome.UNCERTAIN,
                     command_transmitted=False,
                     error=self._recovery_reason or 'Explicit operator recovery is required.',
+                )
+            station_fault = (self._state.get('station_faults') or {}).get(station)
+            if station_fault:
+                return self._result(
+                    station, normalized_action, command, MotorOutcome.REJECTED,
+                    command_transmitted=False,
+                    error=station_fault.get('reason') or 'Station limit fault requires supervised inspection.',
                 )
             if transaction_id > MAX_TRANSACTION_ID:
                 self._latch('Transaction ID space exhausted; safety recovery required.')
@@ -285,33 +592,126 @@ class SerialMotorController:
                     self._latch_stop('Emergency stop circuit open or stop latched: STOP_LATCHED.')
                     return self._result(station, normalized_action, command, MotorOutcome.REJECTED,
                                         error=self._recovery_reason)
+                if safety['limit_abort_latched']:
+                    self._latch(
+                        'ESP32 reports a latched NC limit fault; safety recovery is required.',
+                        fault_code='LIMIT_INPUT_OPEN',
+                    )
+                    return self._result(station, normalized_action, command, MotorOutcome.REJECTED,
+                                        error=self._recovery_reason)
                 if safety['motion'] != 'IDLE' or safety['last_transaction'] != transaction_id - 1:
                     raise _ProtocolError('ESP32 motion or transaction history changed; operator recovery is required.')
-                if safety['open_inputs'][station]:
+                target_inputs = safety['open_inputs'] if normalized_action == 'OPEN' else safety.get('close_inputs')
+                if target_inputs and target_inputs[station]:
+                    if self.bench_mode == 'four_limits':
+                        return self._result(
+                            station, normalized_action, command, MotorOutcome.REJECTED,
+                            error='TARGET_LIMIT_ACTIVE: target endpoint input is open; no command was sent.',
+                        )
+                    reason = (
+                        f'{station} {normalized_action} limit input is open; '
+                        'target may be reached or the NC circuit may be broken.'
+                    )
+                    if self.bench_mode == 'open_only':
+                        reason = (
+                            f'{station} OPEN limit input {self._limit_gpio(station)} is open; '
+                            'target may be reached or the NC circuit may be broken.'
+                        )
+                    if not self._block_station_for_limit(station, reason, action=normalized_action):
+                        self._unknown = True
+                        self._fault_code = 'STATE_PERSISTENCE_FAILED'
+                        self._recovery_reason = 'Could not persist limit status; controller remains disarmed.'
                     return self._result(station, normalized_action, command, MotorOutcome.REJECTED,
-                                        error='OPEN limit active or disconnected: TARGET_LIMIT_ACTIVE.')
+                                        error=reason)
 
                 self._ensure_no_pending_input(serial_port)
                 frame = f'CMD,2,{self._session_id},{transaction_id},{command}\n'.encode('ascii')
+                pending_record = {
+                    'station': station,
+                    'action': normalized_action,
+                    'transaction_id': transaction_id,
+                    'esp32_session': self._session_id,
+                }
+                if not self._persist_state(pending_movement=pending_record, clean_shutdown=False):
+                    self._unknown = True
+                    self._fault_code = 'STATE_PERSISTENCE_FAILED'
+                    self._recovery_reason = 'Persistent motor state could not be saved; no command was sent.'
+                    return self._result(
+                        station, normalized_action, command, MotorOutcome.UNCERTAIN,
+                        command_transmitted=False,
+                        error=self._recovery_reason,
+                    )
                 write_started = True
                 self._write_frame(serial_port, frame, deadline=min(deadline, status_deadline))
                 command_transmitted = True
                 self._next_transaction_id += 1
                 outcome = self._read_transaction_responses(
                     serial_port, self._session_id, transaction_id, command, responses,
+                    station=station,
                 )
+                if outcome == MotorOutcome.COMPLETED:
+                    persisted = self._persist_state(
+                        last_completed_transaction=transaction_id,
+                        esp32_last_transaction=transaction_id,
+                        pending_movement=None,
+                        clean_shutdown=False,
+                    )
+                elif outcome in (MotorOutcome.REJECTED, MotorOutcome.BUSY):
+                    persisted = self._persist_state(
+                        esp32_last_transaction=transaction_id,
+                        pending_movement=None,
+                    )
+                elif outcome == MotorOutcome.UNCERTAIN:
+                    movement_state = self._state.get('pending_movement') or {}
+                    station_state = (self._state.get('station_faults') or {}).get(station) or {}
+                    position_state = (self._state.get('station_positions') or {}).get(station) or {}
+                    persisted = bool(
+                        (
+                            movement_state.get('transaction_id') == transaction_id
+                            or station_state.get('transaction_id') == transaction_id
+                            or position_state.get('transaction_id') == transaction_id
+                        )
+                        and self._state.get('esp32_last_transaction') == transaction_id
+                    )
+                else:
+                    persisted = False
+                if not persisted:
+                    self._unknown = True
+                    self._fault_code = 'STATE_PERSISTENCE_FAILED'
+                    self._recovery_reason = 'Motor response received but transaction state could not be saved; operator safety review is required.'
+                    outcome = MotorOutcome.UNCERTAIN
                 return self._result(
                     station, normalized_action, command, outcome,
                     transaction_id=transaction_id, responses=responses,
                     command_transmitted=True,
                     error=self._recovery_reason if self._unknown else (
+                        (self._state.get('station_faults') or {}).get(station, {}).get('reason')
+                        if outcome == MotorOutcome.UNCERTAIN else
                         responses[-1].split(',')[-1] if outcome == MotorOutcome.REJECTED else None),
                 )
             except _RequestExpired:
                 reason = OPEN_REQUEST_EXPIRED if time.monotonic() >= deadline else OPEN_STATUS_EXPIRED
+                if write_started and not command_transmitted:
+                    if not self._persist_state(pending_movement=None):
+                        self._unknown = True
+                        self._fault_code = 'STATE_PERSISTENCE_FAILED'
+                        self._recovery_reason = 'Request expired before transmission and pending-state cleanup could not be saved.'
+                        return self._result(
+                            station, normalized_action, command, MotorOutcome.UNCERTAIN,
+                            command_transmitted=False,
+                            error=self._recovery_reason,
+                        )
                 return self._result(station, normalized_action, command, MotorOutcome.REJECTED, error=reason)
             except Exception as error:
-                self._latch(str(error) or 'Interrupted movement; safety recovery required.')
+                if write_started:
+                    self._persist_state(pending_movement={
+                        'station': station,
+                        'action': normalized_action,
+                        'transaction_id': transaction_id,
+                        'esp32_session': self._session_id,
+                        'outcome': 'uncertain',
+                    })
+                self._latch(str(error) or 'Interrupted movement; safety recovery required.', fault_code='SERIAL_OR_MOVEMENT_INTERRUPTED')
                 self._disconnect()
                 return self._result(
                     station, normalized_action, command, MotorOutcome.UNCERTAIN,
@@ -364,7 +764,9 @@ class SerialMotorController:
                 new_session_id, last_transaction_id, device_state = self._handshake(serial_port)
                 safety = self._read_safety(serial_port, new_session_id)
                 if (safety['motion'] != device_state or safety['last_transaction'] != last_transaction_id
-                        or safety['stop_latched'] or any(safety['open_inputs'].values())):
+                    or safety['stop_latched'] or safety['limit_abort_latched']
+                    or any(safety['open_inputs'].values())
+                    or any(safety.get('close_inputs', {}).values())):
                     raise _ProtocolError('Safety inputs are not healthy; recovery remains locked.')
                 if device_state != 'IDLE':
                     raise _ProtocolError('ESP32 is not idle; recovery remains locked.')
@@ -372,6 +774,15 @@ class SerialMotorController:
                     raise _ProtocolError('Recovery requires a new ESP32 session ID.')
                 if last_transaction_id != 0:
                     raise _ProtocolError('Recovery requires a fresh ESP32 boot with zero prior transactions.')
+                if not self._persist_state(
+                    clean_shutdown=False,
+                    esp32_session=new_session_id,
+                    esp32_last_transaction=last_transaction_id,
+                    pending_movement=None,
+                    station_faults={},
+                    unresolved_safety_fault=None,
+                ):
+                    raise _ProtocolError('Persistent motor state could not be saved; controller remains disarmed.')
             except Exception as error:
                 self._unknown = True
                 self._disconnect()
@@ -387,6 +798,7 @@ class SerialMotorController:
             self._unknown = False
             self._fault_session_id = None
             self._recovery_reason = None
+            self._fault_code = None
             self._safety = safety
             self._health_checked_at = time.monotonic()
             self._communication_ready = True
@@ -400,8 +812,17 @@ class SerialMotorController:
         if self._worker is not None and self._worker is not threading.current_thread():
             self._worker.join(timeout=DEFAULT_HANDSHAKE_ATTEMPTS * self.response_timeout + 3)
         with self._lock:
+            clean = (
+                not self._unknown
+                and self._state.get('pending_movement') is None
+                and self._state.get('unresolved_safety_fault') is None
+            )
+            self._persist_state(
+                clean_shutdown=clean,
+                esp32_session=self._session_id,
+            )
             self._closed = True
-            self._disconnect()
+            self._disconnect(intentional=True)
 
     @property
     def connection_status(self) -> str:
@@ -492,6 +913,8 @@ class SerialMotorController:
         transaction_id: int,
         command: str,
         responses: list[str],
+        *,
+        station: str | None = None,
     ) -> MotorOutcome:
         expected_statuses = ('ACCEPTED', 'BUSY', 'DONE')
         deadline = time.monotonic() + self.response_timeout
@@ -519,7 +942,8 @@ class SerialMotorController:
                 responses.append(raw.decode('ascii').rstrip('\n'))
                 if fields[6] == 'BUSY':
                     return MotorOutcome.BUSY
-                if fields[6] in ('BAD_COMMAND', 'BENCH_OPEN_ONLY', 'TARGET_LIMIT_ACTIVE'):
+                if fields[6] in ('BAD_COMMAND', 'BENCH_OPEN_ONLY', 'TARGET_LIMIT_ACTIVE',
+                                 'ENDPOINT_REVERSE_REQUIRED'):
                     return MotorOutcome.REJECTED
                 if fields[6] == 'STOP_LATCHED':
                     self._latch_stop('Emergency stop circuit open or stop latched: STOP_LATCHED.')
@@ -527,14 +951,78 @@ class SerialMotorController:
                 raise _ProtocolError(f'Unexpected ESP32 rejection: {fields[6]}.')
 
             if status == 'ABORTED':
-                if expected_index != 2 or len(fields) != 7 or fields[6] not in ('STOP_LATCHED', 'LIMIT_INPUT_OPEN'):
+                if expected_index != 2 or len(fields) != 7 or fields[6] not in (
+                    'STOP_LATCHED', 'LIMIT_INPUT_OPEN', 'TARGET_LIMIT_OPEN'
+                ):
                     raise _ProtocolError('Malformed or out-of-order safety abort.')
                 responses.append(raw.decode('ascii').rstrip('\n'))
-                reason = f'Movement aborted: {fields[6]}; safety recovery required.'
+                if fields[6] == 'TARGET_LIMIT_OPEN':
+                    if self.bench_mode != 'four_limits' or station is None:
+                        raise _ProtocolError('Unexpected target limit response outside four-limit mode.')
+                    safety = self._read_safety(serial_port, session_id)
+                    self._safety = safety
+                    self._health_checked_at = time.monotonic()
+                    target_inputs = safety['open_inputs'] if command in ('1', '3') else safety.get('close_inputs', {})
+                    if (safety['stop_latched'] or safety['limit_abort_latched']
+                            or safety['motion'] != 'IDLE'
+                            or safety['last_transaction'] != transaction_id
+                            or not target_inputs.get(station, False)):
+                        raise _ProtocolError('Endpoint stop status is inconsistent or the target input is not active.')
+                    reason = (
+                        f'Movement stopped at the reported {station} {self._action_for_command(command)} limit; '
+                        'physical position remains unverified.'
+                    )
+                    positions = dict(self._state.get('station_positions') or {})
+                    positions[station] = {
+                        'status': 'unknown',
+                        'reason': reason,
+                        'transaction_id': transaction_id,
+                        'esp32_session': session_id,
+                    }
+                    if not self._persist_state(
+                        station_positions=positions,
+                        esp32_last_transaction=transaction_id,
+                        pending_movement=None,
+                    ):
+                        self._latch('Could not persist endpoint stop; controller remains disarmed.',
+                                    fault_code='STATE_PERSISTENCE_FAILED')
+                    return MotorOutcome.UNCERTAIN
+                limit_label = {
+                    '1': 'Station 1 OPEN limit (GPIO15)',
+                    '2': 'Station 1 CLOSE limit',
+                    '3': 'Station 2 OPEN limit (GPIO17)',
+                    '4': 'Station 2 CLOSE limit',
+                }.get(command)
+                reason = (
+                    f'Movement aborted: {fields[6]} at {limit_label}; this station is blocked because the target may be reached or the NC circuit may be broken.'
+                    if fields[6] == 'LIMIT_INPUT_OPEN' and limit_label
+                    else f'Movement aborted: {fields[6]}; safety recovery required.'
+                )
                 if fields[6] == 'STOP_LATCHED':
                     self._latch_stop(reason)
+                    persisted = self._persist_state(
+                        esp32_last_transaction=transaction_id,
+                        pending_movement={
+                            'station': station or 'unknown station',
+                            'action': 'OPEN',
+                            'transaction_id': transaction_id,
+                            'esp32_session': session_id,
+                            'outcome': 'aborted_stop_latched',
+                        },
+                    )
+                    if not persisted:
+                        self._unknown = True
+                        self._fault_code = 'STATE_PERSISTENCE_FAILED'
+                        self._recovery_reason = 'Emergency stop occurred and transaction state could not be saved.'
                 else:
-                    self._latch(reason)
+                    if station is None or not self._block_station_for_limit(
+                        station,
+                        reason,
+                        transaction_id=transaction_id,
+                        session_id=session_id,
+                        action=self._action_for_command(command),
+                    ):
+                        self._latch('Could not persist limit abort; controller remains disarmed.', fault_code='STATE_PERSISTENCE_FAILED')
                 return MotorOutcome.UNCERTAIN
             if len(fields) != 6 or status != expected_statuses[expected_index]:
                 raise _ProtocolError('Response status is invalid or out of order.')

@@ -17,10 +17,11 @@ CONFIRMATIONS = dict(operator_confirmed_driver_power_isolated=True,
 
 
 class ConnectionTests(unittest.TestCase):
-    def controller(self, port=None, factory=None):
+    def controller(self, port=None, factory=None, bench_mode='open_only'):
         # Protocol tests use production timing. Expiry tests advance a fake clock.
-        return SerialMotorController(device='/dev/serial/by-id/mock-bench',
-                                     serial_instance=port, serial_factory=factory)
+        with patch.dict('os.environ', {'TAPTRACK_MOTOR_BENCH_MODE': bench_mode}):
+            return SerialMotorController(device='/dev/serial/by-id/mock-bench',
+                                         serial_instance=port, serial_factory=factory)
 
     def connect(self, controller):
         with controller._lock:
@@ -136,6 +137,18 @@ class ConnectionTests(unittest.TestCase):
         self.assertTrue(controller.status_snapshot()['communication_ready'])
         self.assertFalse(any(frame.startswith(b'CMD,') for frame in port.writes))
 
+    def test_extended_idle_health_polling_does_not_disarm_or_advance_transactions(self):
+        port = FakeSerial()
+        controller = self.controller(port)
+        self.assertTrue(controller.recover(**CONFIRMATIONS))
+
+        for _ in range(120):
+            self.assertTrue(self.connect(controller))
+            self.assertTrue(controller.armed)
+
+        self.assertEqual(controller._next_transaction_id, 1)
+        self.assertFalse(any(frame.startswith(b'CMD,') for frame in port.writes))
+
     def test_worker_backoff_and_shutdown_are_interruptible(self):
         controller = self.controller()
         delays = []
@@ -172,7 +185,7 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(controller.connection_status, 'closed')
         self.assertFalse(any(frame.startswith(b'CMD,') for frame in port.writes))
 
-    def test_idle_disconnect_requires_recovery_even_when_session_and_inputs_match(self):
+    def test_idle_disconnect_restores_readiness_when_session_history_and_inputs_match(self):
         old, new = FakeSerial(), FakeSerial()
         controller = self.controller(old, SerialFactory([new]))
         self.assertTrue(controller.recover(**CONFIRMATIONS))
@@ -182,10 +195,10 @@ class ConnectionTests(unittest.TestCase):
         self.assertFalse(self.connect(controller))
         self.assertFalse(controller.armed)
         self.assertTrue(self.connect(controller))
-        self.assertFalse(controller.armed)
+        self.assertTrue(controller.armed)
         self.assertTrue(controller.status_snapshot()['communication_ready'])
-        self.assertFalse(any(frame.startswith(b'CMD,') for frame in new.writes))
-        self.assertFalse(controller.command('Station 2', 'OPEN').command_transmitted)
+        self.assertEqual(controller.command('Station 2', 'OPEN').outcome, MotorOutcome.COMPLETED)
+        self.assertEqual(sum(frame.startswith(b'CMD,') for frame in new.writes), 1)
 
     def test_missing_device_retries_then_connects_disarmed(self):
         port = FakeSerial()
@@ -213,6 +226,22 @@ class ConnectionTests(unittest.TestCase):
         self.assertFalse(controller.armed)
         self.assertTrue(controller.status_snapshot()['open_inputs']['Station 1'])
 
+    def test_reconnect_persistence_failure_prevents_readiness_restoration(self):
+        old, new = FakeSerial(), FakeSerial()
+        controller = self.controller(old, SerialFactory([new]))
+        self.assertTrue(controller.recover(**CONFIRMATIONS))
+        controller._disconnect()
+
+        with patch.object(controller, '_persist_state', return_value=False):
+            self.assertTrue(self.connect(controller))
+
+        self.assertFalse(controller.armed)
+        self.assertEqual(
+            controller.status_snapshot()['fault_code'],
+            'SERIAL_COMMUNICATION_INTERRUPTED',
+        )
+        self.assertFalse(any(frame.startswith(b'CMD,') for frame in new.writes))
+
     def test_changed_session_or_history_requires_manual_recovery(self):
         for session, last in ((NEW_SESSION, 0), (SESSION, 2)):
             with self.subTest(session=session, last=last):
@@ -225,6 +254,67 @@ class ConnectionTests(unittest.TestCase):
                 self.assertFalse(controller.armed)
                 self.assertEqual(controller._fault_session_id, SESSION)
                 self.assertFalse(any(frame.startswith(b'CMD,') for frame in new.writes))
+
+    def test_transaction_history_mismatch_does_not_replace_first_serial_fault(self):
+        controller = self.controller(FakeSerial())
+        controller._latch(
+            'Serial communication interrupted; reconnecting.',
+            fault_code='SERIAL_COMMUNICATION_INTERRUPTED',
+        )
+
+        controller._latch(
+            'ESP32 transaction history changed; continuity could not be established.',
+            fault_code='TRANSACTION_HISTORY_CHANGED',
+        )
+
+        snapshot = controller.status_snapshot()
+        self.assertEqual(snapshot['fault_code'], 'SERIAL_COMMUNICATION_INTERRUPTED')
+        self.assertEqual(
+            snapshot['recovery_reason'],
+            'Serial communication interrupted; reconnecting.',
+        )
+        self.assertEqual(
+            snapshot['persistent_state']['unresolved_safety_fault']['related_faults'],
+            [{
+                'code': 'TRANSACTION_HISTORY_CHANGED',
+                'reason': 'ESP32 transaction history changed; continuity could not be established.',
+            }],
+        )
+
+    def test_limit_input_fault_then_transaction_mismatch_preserves_both_and_disarms(self):
+        old = FakeSerial(bench_mode='four_limits', command_responses=(
+            response(SESSION, 1, 'ACCEPTED', '1'),
+            response(SESSION, 1, 'BUSY', '1'),
+            response(SESSION, 1, 'ABORTED', '1', 'LIMIT_INPUT_OPEN'),
+        ))
+        new = FakeSerial(bench_mode='four_limits')
+        controller = self.controller(old, SerialFactory([new]), bench_mode='four_limits')
+        self.assertTrue(controller.recover(**CONFIRMATIONS))
+
+        result = controller.command('Station 1', 'OPEN')
+        self.assertEqual(result.outcome, MotorOutcome.UNCERTAIN)
+        self.assertTrue(controller.armed)
+        self.assertEqual(
+            controller.status_snapshot()['blocked_stations']['Station 1']['transaction_id'],
+            1,
+        )
+        controller._disconnect()
+
+        self.assertTrue(self.connect(controller))
+
+        snapshot = controller.status_snapshot()
+        self.assertFalse(controller.armed)
+        self.assertEqual(snapshot['fault_code'], 'SERIAL_COMMUNICATION_INTERRUPTED')
+        self.assertEqual(
+            snapshot['persistent_state']['unresolved_safety_fault']['related_faults'],
+            [{
+                'code': 'TRANSACTION_HISTORY_CHANGED',
+                'reason': 'ESP32 transaction history changed; continuity could not be established.',
+            }],
+        )
+        self.assertEqual(snapshot['blocked_stations']['Station 1']['transaction_id'], 1)
+        self.assertNotIn('gpio', snapshot['blocked_stations']['Station 1'])
+        self.assertFalse(any(frame.startswith(b'CMD,') for frame in new.writes))
 
     def test_interrupted_command_reconnect_does_not_rearm_or_replay(self):
         old = FakeSerial(command_responses=(response(SESSION, 1, 'ACCEPTED', '1'),))
@@ -272,7 +362,7 @@ class ConnectionTests(unittest.TestCase):
                 result = controller.command(station, 'OPEN')
                 self.assertEqual(result.outcome, MotorOutcome.REJECTED)
                 self.assertFalse(result.command_transmitted)
-                self.assertIn('active or disconnected', result.error)
+                self.assertIn({'Station 1': 'GPIO15', 'Station 2': 'GPIO17'}[station], result.error)
                 self.assertEqual(controller.command(f'Station {2 - i}', 'OPEN').outcome, MotorOutcome.COMPLETED)
 
     def test_close_never_touches_serial(self):
@@ -299,10 +389,10 @@ class ConnectionTests(unittest.TestCase):
                     self.assertEqual(result.outcome, MotorOutcome.UNCERTAIN)
                     self.assertTrue(result.command_transmitted)
                     self.assertIn(reason, result.error)
-                    self.assertFalse(controller.armed)
+                    self.assertEqual(controller.armed, reason == 'LIMIT_INPUT_OPEN')
                     self.assertEqual(controller.status_snapshot()['stop_latched'], reason == 'STOP_LATCHED')
                     self.assertTrue(self.connect(controller))
-                    self.assertFalse(controller.armed)
+                    self.assertEqual(controller.armed, reason == 'LIMIT_INPUT_OPEN')
 
     def test_safety_rejections_are_understood(self):
         for station, command in (('Station 1', '1'), ('Station 2', '3')):

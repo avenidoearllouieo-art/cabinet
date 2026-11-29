@@ -80,13 +80,23 @@ class EvdevNFCReader:
                 continue
         return None
 
-    def wait_for_card(self) -> str:
+    @property
+    def reader_connected(self) -> bool:
+        return self._device is not None
+
+    def connect(self) -> bool:
+        if self._device is not None:
+            return True
         evdev = self._load_evdev()
+        self._device = self.find_reader()
         if self._device is None:
-            self._device = self.find_reader()
-            if self._device is None:
-                raise ReaderUnavailable('IC Reader was not found.')
-            self._parser = UIDKeyParser(evdev.ecodes)
+            return False
+        self._parser = UIDKeyParser(evdev.ecodes)
+        return True
+
+    def wait_for_card(self) -> str:
+        if not self.connect():
+            raise ReaderUnavailable('IC Reader was not found.')
 
         try:
             for event in self._device.read_loop():

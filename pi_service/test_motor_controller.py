@@ -1,5 +1,8 @@
+import json
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -31,6 +34,7 @@ class FakeSerial:
         handshake_override=None,
         write_error=None,
         block_command_read=False,
+        bench_mode='open_only',
     ):
         self.session_ids = deque(session_ids or [SESSION])
         self.last_transaction_id = 0
@@ -55,6 +59,9 @@ class FakeSerial:
         self.closed = False
         self.stop_latched = False
         self.open_inputs = [False, False]
+        self.close_inputs = [False, False]
+        self.limit_abort_latched = False
+        self.bench_mode = bench_mode
         self.status_override = None
 
     @property
@@ -83,10 +90,25 @@ class FakeSerial:
                 )
         elif payload.startswith(b'STATUS,2,'):
             nonce = payload[:-1].decode('ascii').split(',')[2]
-            self.responses.append(self.status_override if self.status_override is not None else (
-                f'STATE,2,{self.session_ids[0]},{nonce},{self.last_transaction_id},{self.motor_state},'
-                f'{int(self.stop_latched)},{int(self.open_inputs[0])},{int(self.open_inputs[1])},BENCH_OPEN_ONLY\n'
-            ).encode('ascii'))
+            if self.bench_mode == 'four_limits':
+                status = (
+                    f'STATE,2,{self.session_ids[0]},{nonce},{self.last_transaction_id},{self.motor_state},'
+                    f'{int(self.stop_latched)},{int(self.open_inputs[0])},{int(self.open_inputs[1])},'
+                    f'{int(self.close_inputs[0])},{int(self.close_inputs[1])},'
+                    f'{int(self.limit_abort_latched)},BENCH_NC_ENDPOINT\n'
+                )
+            elif self.bench_mode == 'bidirectional':
+                status = (
+                    f'STATE,2,{self.session_ids[0]},{nonce},{self.last_transaction_id},{self.motor_state},'
+                    f'{int(self.stop_latched)},{int(self.open_inputs[0])},{int(self.open_inputs[1])},'
+                    'BENCH_BIDIRECTIONAL\n'
+                )
+            else:
+                status = (
+                    f'STATE,2,{self.session_ids[0]},{nonce},{self.last_transaction_id},{self.motor_state},'
+                    f'{int(self.stop_latched)},{int(self.open_inputs[0])},{int(self.open_inputs[1])},BENCH_OPEN_ONLY\n'
+                )
+            self.responses.append(self.status_override if self.status_override is not None else status.encode('ascii'))
         elif payload.startswith(b'CMD,2,'):
             self.command_started = True
             fields = payload[:-1].decode('ascii').split(',')
@@ -99,6 +121,11 @@ class FakeSerial:
             else:
                 for item in self.command_responses:
                     self.responses.append(item)
+                    if isinstance(item, bytes) and b',ABORTED,' in item and b',TARGET_LIMIT_OPEN\n' in item:
+                        if self.bench_mode == 'four_limits':
+                            endpoint_command = item.rstrip(b'\n').decode('ascii').split(',')[5]
+                            endpoint_inputs = self.open_inputs if endpoint_command in ('1', '3') else self.close_inputs
+                            endpoint_inputs[0 if endpoint_command in ('1', '2') else 1] = True
         return len(payload)
 
     def flush(self):
@@ -163,6 +190,128 @@ class SerialMotorControllerTests(unittest.TestCase):
                 self.assertEqual(serial_port.writes[0].split(b',')[0], b'HELLO')
                 self.assertEqual(serial_port.writes[-1], f'CMD,2,{SESSION},1,{command}\n'.encode())
                 self.assertEqual([line.split(',')[4] for line in result.responses], ['ACCEPTED', 'BUSY', 'DONE'])
+
+    def four_limit_controller(self, serial_port):
+        with patch.dict('os.environ', {'TAPTRACK_MOTOR_BENCH_MODE': 'four_limits'}):
+            return SerialMotorController(serial_instance=serial_port)
+
+    def test_commissioned_four_limit_status_and_bidirectional_command_mapping(self):
+        cases = (
+            ('Station 1', 'OPEN', '1'),
+            ('Station 1', 'CLOSE', '2'),
+            ('Station 2', 'OPEN', '3'),
+            ('Station 2', 'CLOSE', '4'),
+        )
+        serial_port = FakeSerial(bench_mode='four_limits')
+        controller = self.four_limit_controller(serial_port)
+        self.arm_for_bench_test(controller)
+
+        self.assertEqual(controller.status_snapshot()['bench_mode'], 'four_limits')
+        self.assertEqual(controller.status_snapshot()['close_inputs'], {
+            'Station 1': False,
+            'Station 2': False,
+        })
+        for transaction_id, (station, action, command) in enumerate(cases, start=1):
+            with self.subTest(station=station, action=action):
+                result = controller.command(station, action)
+                self.assertEqual(result.outcome, MotorOutcome.COMPLETED)
+                self.assertEqual(result.transaction_id, transaction_id)
+                self.assertEqual(serial_port.writes[-1],
+                                 f'CMD,2,{SESSION},{transaction_id},{command}\n'.encode('ascii'))
+
+    def test_bidirectional_capability_profile_accepts_close(self):
+        serial_port = FakeSerial(bench_mode='bidirectional')
+        with patch.dict('os.environ', {'TAPTRACK_MOTOR_BENCH_MODE': 'bidirectional'}):
+            controller = SerialMotorController(serial_instance=serial_port)
+        self.arm_for_bench_test(controller)
+
+        result = controller.command('Station 2', 'CLOSE')
+
+        self.assertEqual(controller.status_snapshot()['bench_mode'], 'bidirectional')
+        self.assertTrue(controller.status_snapshot()['close_available'])
+        self.assertEqual(result.outcome, MotorOutcome.COMPLETED)
+        self.assertEqual(serial_port.writes[-1], f'CMD,2,{SESSION},1,4\n'.encode('ascii'))
+
+    def test_each_four_limit_input_inhibits_only_motion_toward_that_target(self):
+        cases = (
+            ('Station 1', 'OPEN', '1', 'open_inputs', 0),
+            ('Station 1', 'CLOSE', '2', 'close_inputs', 0),
+            ('Station 2', 'OPEN', '3', 'open_inputs', 1),
+            ('Station 2', 'CLOSE', '4', 'close_inputs', 1),
+        )
+        for station, action, command, input_name, index in cases:
+            with self.subTest(station=station, action=action):
+                serial_port = FakeSerial(bench_mode='four_limits')
+                controller = self.four_limit_controller(serial_port)
+                self.arm_for_bench_test(controller)
+                getattr(serial_port, input_name)[index] = True
+
+                result = controller.command(station, action)
+
+                self.assertEqual(result.outcome, MotorOutcome.REJECTED)
+                self.assertFalse(result.command_transmitted)
+                self.assertEqual(sum(frame.startswith(b'CMD,') for frame in serial_port.writes), 0)
+                self.assertNotIn(station, controller.status_snapshot()['blocked_stations'])
+
+    def test_four_limit_fault_latch_prevents_manual_recovery(self):
+        serial_port = FakeSerial(bench_mode='four_limits')
+        serial_port.limit_abort_latched = True
+        controller = self.four_limit_controller(serial_port)
+
+        self.assertFalse(controller.recover(
+            operator_confirmed_driver_power_isolated=True,
+            operator_confirmed_stationary=True,
+            operator_confirmed_esp32_power_cycled=True,
+        ))
+        self.assertFalse(controller.armed)
+        self.assertFalse(any(frame.startswith(b'CMD,') for frame in serial_port.writes))
+
+    def test_target_limit_open_is_correlated_and_persisted_as_unknown(self):
+        serial_port = FakeSerial(bench_mode='four_limits')
+        controller = self.four_limit_controller(serial_port)
+        self.arm_for_bench_test(controller)
+        serial_port.command_responses = (
+            response(SESSION, 1, 'ACCEPTED', '1'),
+            response(SESSION, 1, 'BUSY', '1'),
+            response(SESSION, 1, 'ABORTED', '1', 'TARGET_LIMIT_OPEN'),
+        )
+
+        result = controller.command('Station 1', 'OPEN')
+
+        state = controller.status_snapshot()['persistent_state']
+        self.assertEqual(result.outcome, MotorOutcome.UNCERTAIN)
+        self.assertEqual(state['station_positions']['Station 1']['status'], 'unknown')
+        self.assertEqual(state['station_positions']['Station 1']['transaction_id'], 1)
+        self.assertEqual(state['esp32_last_transaction'], 1)
+        self.assertIsNone(state['pending_movement'])
+        self.assertIsNone(state['last_completed_transaction'])
+        self.assertEqual(sum(frame.startswith(b'CMD,') for frame in serial_port.writes), 1)
+        serial_port.command_responses = None
+        inhibited = controller.command('Station 1', 'OPEN')
+        reversed_direction = controller.command('Station 1', 'CLOSE')
+        self.assertEqual(inhibited.outcome, MotorOutcome.REJECTED)
+        self.assertFalse(inhibited.command_transmitted)
+        self.assertEqual(reversed_direction.outcome, MotorOutcome.COMPLETED)
+        self.assertEqual(reversed_direction.transaction_id, 2)
+        self.assertNotIn('Station 1', controller.status_snapshot()['blocked_stations'])
+        self.assertEqual(sum(frame.startswith(b'CMD,') for frame in serial_port.writes), 2)
+
+    def test_endpoint_reverse_required_is_terminal_and_not_retried(self):
+        serial_port = FakeSerial(bench_mode='four_limits', command_responses=(
+            response(SESSION, 1, 'REJECTED', '2', 'ENDPOINT_REVERSE_REQUIRED'),
+        ))
+        controller = self.four_limit_controller(serial_port)
+        self.arm_for_bench_test(controller)
+
+        rejected = controller.command('Station 1', 'CLOSE')
+        serial_port.command_responses = None
+        completed = controller.command('Station 1', 'OPEN')
+
+        self.assertEqual(rejected.outcome, MotorOutcome.REJECTED)
+        self.assertEqual(rejected.transaction_id, 1)
+        self.assertEqual(completed.outcome, MotorOutcome.COMPLETED)
+        self.assertEqual(completed.transaction_id, 2)
+        self.assertEqual(sum(frame.startswith(b'CMD,') for frame in serial_port.writes), 2)
 
     def test_invalid_station_or_action_is_rejected_before_serial_access(self):
         serial_port = FakeSerial()
@@ -315,6 +464,24 @@ class SerialMotorControllerTests(unittest.TestCase):
         self.assertTrue(controller.armed)
         self.assertEqual(sum(write.startswith(b'CMD,') for write in serial_port.writes), 1)
 
+    def test_target_limit_rejection_consumes_transaction_and_next_command_stays_correlated(self):
+        serial_port = FakeSerial(command_responses=(
+            response(SESSION, 1, 'REJECTED', '1', 'TARGET_LIMIT_ACTIVE'),
+        ))
+        controller = SerialMotorController(serial_instance=serial_port)
+        self.arm_for_bench_test(controller)
+
+        rejected = controller.command('Station 1', 'OPEN')
+        serial_port.command_responses = None
+        completed = controller.command('Station 2', 'OPEN')
+
+        self.assertEqual(rejected.outcome, MotorOutcome.REJECTED)
+        self.assertEqual(rejected.transaction_id, 1)
+        self.assertEqual(completed.outcome, MotorOutcome.COMPLETED)
+        self.assertEqual(completed.transaction_id, 2)
+        self.assertEqual(serial_port.last_transaction_id, 2)
+        self.assertTrue(controller.armed)
+
     def test_firmware_error_frame_latches_transmitted_command_as_uncertain(self):
         serial_port = FakeSerial(command_responses=(f'ERR,2,{SESSION},BAD_FRAME\n'.encode('ascii'),))
         controller = SerialMotorController(serial_instance=serial_port)
@@ -346,7 +513,7 @@ class SerialMotorControllerTests(unittest.TestCase):
         )):
             with self.subTest(partial_sequence=partial_sequence):
                 serial_port = FakeSerial(command_responses=partial_sequence)
-                controller = SerialMotorController(serial_instance=serial_port, response_timeout=0.01)
+                controller = SerialMotorController(serial_instance=serial_port, response_timeout=0.1)
                 self.arm_for_bench_test(controller)
                 result = controller.command('Station 1', 'OPEN')
                 self.assertEqual(result.outcome, MotorOutcome.UNCERTAIN)
@@ -436,7 +603,7 @@ class SerialMotorControllerTests(unittest.TestCase):
         old_port = FakeSerial(command_responses=(response(SESSION, 1, 'ACCEPTED', '1'),))
         new_port = FakeSerial(session_ids=[NEW_SESSION])
         factory = SerialFactory([old_port, new_port])
-        controller = SerialMotorController(serial_factory=factory, response_timeout=0.01)
+        controller = SerialMotorController(serial_factory=factory, response_timeout=0.1)
         self.arm_for_bench_test(controller)
         self.assertEqual(controller.command('Station 1', 'OPEN').outcome, MotorOutcome.UNCERTAIN)
         self.assertFalse(controller.recover(operator_confirmed_stationary=True, operator_confirmed_esp32_power_cycled=True))
@@ -449,12 +616,185 @@ class SerialMotorControllerTests(unittest.TestCase):
         self.assertFalse(any(write.startswith(b'CMD,') for write in new_port.writes))
         self.assertTrue(all(write.startswith((b'HELLO,', b'STATUS,')) for write in new_port.writes))
 
+    def test_persistent_state_survives_restart_and_corrupt_state_fails_safe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / 'motor-state.json'
+            serial_port = FakeSerial()
+            controller = SerialMotorController(serial_instance=serial_port, state_path=state_path)
+            self.arm_for_bench_test(controller)
+            controller.command('Station 1', 'OPEN')
+
+            persisted = json.loads(state_path.read_text(encoding='utf-8'))
+            self.assertEqual(persisted['esp32_session'], SESSION)
+            self.assertEqual(persisted['last_completed_transaction'], 1)
+            self.assertIsNone(persisted['pending_movement'])
+
+            state_path.write_text('{corrupt', encoding='utf-8')
+            restarted = SerialMotorController(serial_instance=FakeSerial(), state_path=state_path)
+            self.assertFalse(restarted.armed)
+            self.assertIn('Physical position is unknown', restarted.status_snapshot()['recovery_reason'])
+
+    def test_clean_shutdown_is_recorded_without_erasing_pending_movement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / 'motor-state.json'
+            port = FakeSerial()
+            controller = SerialMotorController(serial_instance=port, state_path=state_path)
+            self.arm_for_bench_test(controller)
+            controller.close()
+            clean_state = json.loads(state_path.read_text(encoding='utf-8'))
+            self.assertTrue(clean_state['clean_shutdown'])
+            self.assertIsNone(clean_state['pending_movement'])
+
+            interrupted = {
+                **clean_state,
+                'clean_shutdown': False,
+                'pending_movement': {
+                    'station': 'Station 1',
+                    'action': 'OPEN',
+                    'transaction_id': 1,
+                    'esp32_session': SESSION,
+                },
+            }
+            state_path.write_text(json.dumps(interrupted), encoding='utf-8')
+            restarted = SerialMotorController(serial_instance=FakeSerial(), state_path=state_path)
+            restarted.close()
+            after_stop = json.loads(state_path.read_text(encoding='utf-8'))
+            self.assertFalse(after_stop['clean_shutdown'])
+            self.assertEqual(after_stop['pending_movement']['transaction_id'], 1)
+
+    def test_clean_service_restart_preserves_history_but_does_not_restore_readiness(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / 'motor-state.json'
+            first_port = FakeSerial()
+            controller = SerialMotorController(serial_instance=first_port, state_path=state_path)
+            self.arm_for_bench_test(controller)
+            self.assertEqual(controller.command('Station 1', 'OPEN').outcome, MotorOutcome.COMPLETED)
+            controller.close()
+            clean_state = json.loads(state_path.read_text(encoding='utf-8'))
+            self.assertTrue(clean_state['clean_shutdown'])
+
+            restarted_port = FakeSerial()
+            restarted_port.last_transaction_id = 1
+            restarted = SerialMotorController(serial_instance=restarted_port, state_path=state_path)
+            self.assertTrue(restarted._connect_locked())
+
+            state = json.loads(state_path.read_text(encoding='utf-8'))
+            self.assertFalse(state['clean_shutdown'])
+            self.assertEqual(state['esp32_last_transaction'], 1)
+            self.assertFalse(restarted.armed)
+            self.assertFalse(any(frame.startswith(b'CMD,') for frame in restarted_port.writes))
+
+    def test_original_limit_abort_reason_is_not_overwritten_by_secondary_fault(self):
+        serial_port = FakeSerial(command_responses=(
+            response(SESSION, 1, 'ACCEPTED', '1'),
+            response(SESSION, 1, 'BUSY', '1'),
+            response(SESSION, 1, 'ABORTED', '1', 'LIMIT_INPUT_OPEN'),
+        ))
+        controller = SerialMotorController(serial_instance=serial_port)
+        self.arm_for_bench_test(controller)
+
+        result = controller.command('Station 1', 'OPEN')
+
+        self.assertEqual(result.outcome, MotorOutcome.UNCERTAIN)
+        snapshot = controller.status_snapshot()
+        self.assertTrue(controller.armed)
+        self.assertFalse(snapshot['safety_recovery_required'])
+        self.assertIn('Station 1 OPEN limit (GPIO15)', snapshot['blocked_stations']['Station 1']['reason'])
+        command_count = sum(write.startswith(b'CMD,') for write in serial_port.writes)
+        blocked = controller.command('Station 1', 'OPEN')
+        self.assertEqual(blocked.outcome, MotorOutcome.REJECTED)
+        self.assertFalse(blocked.command_transmitted)
+        self.assertEqual(sum(write.startswith(b'CMD,') for write in serial_port.writes), command_count)
+
+        serial_port.command_responses = None
+        other_station = controller.command('Station 2', 'OPEN')
+        self.assertEqual(other_station.outcome, MotorOutcome.COMPLETED)
+
+    def test_pending_movement_survives_restart_and_is_never_replayed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / 'motor-state.json'
+            state_path.write_text(json.dumps({
+                'schema': 1,
+                'clean_shutdown': False,
+                'station_positions': {},
+                'station_faults': {},
+                'last_completed_transaction': None,
+                'esp32_last_transaction': 1,
+                'esp32_session': SESSION,
+                'pending_movement': {
+                    'station': 'Station 1',
+                    'action': 'OPEN',
+                    'transaction_id': 1,
+                    'esp32_session': SESSION,
+                },
+                'unresolved_safety_fault': None,
+            }), encoding='utf-8')
+            port = FakeSerial()
+            controller = SerialMotorController(serial_instance=port, state_path=state_path)
+
+            self.assertTrue(controller._connect_locked())
+            snapshot = controller.status_snapshot()
+            self.assertFalse(controller.armed)
+            self.assertEqual(snapshot['fault_code'], 'INTERRUPTED_MOVEMENT')
+            self.assertIsNotNone(snapshot['persistent_state']['pending_movement'])
+            self.assertFalse(any(write.startswith(b'CMD,') for write in port.writes))
+
+    def test_persisted_primary_fault_survives_restart_with_pending_movement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / 'motor-state.json'
+            state_path.write_text(json.dumps({
+                'schema': 1,
+                'clean_shutdown': False,
+                'station_positions': {},
+                'station_faults': {},
+                'last_completed_transaction': None,
+                'esp32_last_transaction': 1,
+                'esp32_session': SESSION,
+                'pending_movement': {
+                    'station': 'Station 1',
+                    'action': 'OPEN',
+                    'transaction_id': 1,
+                    'esp32_session': SESSION,
+                },
+                'unresolved_safety_fault': {
+                    'code': 'EMERGENCY_STOP',
+                    'reason': 'Emergency stop circuit opened during the prior movement.',
+                    'related_faults': 17,
+                },
+            }), encoding='utf-8')
+
+            controller = SerialMotorController(serial_instance=FakeSerial(), state_path=state_path)
+            fault = controller.status_snapshot()['persistent_state']['unresolved_safety_fault']
+
+            self.assertEqual(controller.status_snapshot()['fault_code'], 'EMERGENCY_STOP')
+            self.assertEqual(
+                controller.status_snapshot()['recovery_reason'],
+                'Emergency stop circuit opened during the prior movement.',
+            )
+            self.assertEqual(fault['related_faults'], [{
+                'code': 'INTERRUPTED_MOVEMENT',
+                'reason': 'Interrupted movement was recorded before the previous process stopped; manual safety recovery is required.',
+            }])
+
+    def test_journal_write_failure_refuses_to_transmit_motor_command(self):
+        port = FakeSerial()
+        controller = SerialMotorController(serial_instance=port)
+        self.arm_for_bench_test(controller)
+        initial_command_count = sum(write.startswith(b'CMD,') for write in port.writes)
+
+        with patch.object(controller, '_persist_state', return_value=False):
+            result = controller.command('Station 1', 'OPEN')
+
+        self.assertEqual(result.outcome, MotorOutcome.UNCERTAIN)
+        self.assertFalse(result.command_transmitted)
+        self.assertEqual(sum(write.startswith(b'CMD,') for write in port.writes), initial_command_count)
+
     def test_recovery_refuses_same_session_and_keeps_latch(self):
         old_port = FakeSerial(command_responses=(response(SESSION, 1, 'ACCEPTED', '1'),))
         same_session_port = FakeSerial()
         controller = SerialMotorController(
             serial_factory=SerialFactory([old_port, same_session_port]),
-            response_timeout=0.01,
+            response_timeout=0.1,
         )
         self.arm_for_bench_test(controller)
         self.assertEqual(controller.command('Station 1', 'OPEN').outcome, MotorOutcome.UNCERTAIN)

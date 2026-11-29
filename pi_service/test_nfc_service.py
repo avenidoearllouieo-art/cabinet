@@ -230,10 +230,43 @@ class NFCServiceTests(unittest.TestCase):
         self.assertEqual(reader.wait_for_card(), '12')
         self.assertTrue(unrelated.closed)
 
+    def test_evdev_connection_state_is_available_before_card_input(self):
+        reader_device = FakeInputDevice('/dev/input/event5', 'IC Reader', [])
+        reader = EvdevNFCReader(FakeEvdev([reader_device], make_fake_ecodes()))
+
+        self.assertTrue(reader.connect())
+        self.assertTrue(reader.reader_connected)
+
     def test_evdev_reader_reports_missing_device(self):
         reader = EvdevNFCReader(FakeEvdev([], make_fake_ecodes()))
         with self.assertRaises(ReaderUnavailable):
             reader.wait_for_card()
+
+    def test_service_reports_reader_connected_while_waiting_for_first_card(self):
+        waiting = threading.Event()
+        release = threading.Event()
+
+        class WaitingReader:
+            def connect(self):
+                return True
+
+            def wait_for_card(self):
+                waiting.set()
+                release.wait(timeout=2)
+                return None
+
+            def close(self):
+                release.set()
+
+        reader = WaitingReader()
+        service = NFCService(reader, self.store, FakeVerifier(), motor_controller=MockMotorController())
+        worker = threading.Thread(target=service.run)
+        worker.start()
+        self.assertTrue(waiting.wait(timeout=1))
+        self.assertTrue(service.state.snapshot()['reader_connected'])
+        service.stop()
+        worker.join(timeout=1)
+        self.assertFalse(worker.is_alive())
 
     def test_django_verifier_posts_once_with_uid_and_server_key(self):
         calls = []
@@ -822,6 +855,24 @@ class MotorDispatchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'limit switches, an emergency stop'):
                 create_motor_controller()
 
+    def test_four_limit_actuation_requires_its_own_protocol_confirmation(self):
+        safety_env = {
+            'TAPTRACK_MOTOR_MODE': 'serial',
+            'TAPTRACK_MOTOR_BENCH_MODE': 'four_limits',
+            'TAPTRACK_MOTOR_ACTUATION_ENABLED': 'true',
+            'TAPTRACK_MOTOR_SERIAL_DEVICE': '/dev/serial/by-id/usb-TapTrack-controller',
+            'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_ESTOP_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED': 'true',
+            'TAPTRACK_MOTOR_BENCH_OPEN_ONLY_CONFIRMED': 'true',
+            'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED': 'true',
+            'TAPTRACK_CABINET_WORKFLOW_PROXY_TOKEN': 'c' * 64,
+            'TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED': 'true',
+        }
+        with patch.dict(os.environ, safety_env, clear=True):
+            with self.assertRaisesRegex(RuntimeError, 'verified selected motor protocol'):
+                create_motor_controller()
+
     def test_serial_actuation_requires_configured_and_verified_workflow_ingress(self):
         safety_env = {
             'TAPTRACK_MOTOR_MODE': 'serial',
@@ -1263,6 +1314,7 @@ class NFCBridgeHTTPTests(unittest.TestCase):
     def test_nfc_status_reports_motor_mode_without_claiming_physical_readiness(self):
         serial_controller = SerialMotorController(
             device='/dev/serial/by-id/usb-TapTrack-test-controller',
+            state_path=Path(self.temp_dir.name) / 'motor-state.json',
         )
         self.service.motor_controller = serial_controller
         self.service.motor_actuation_enabled = False
@@ -1283,6 +1335,9 @@ class NFCBridgeHTTPTests(unittest.TestCase):
             'stop_latched': None,
             'open_inputs': None,
             'physical_movement_verified': False,
+            'fault_code': 'PHYSICAL_POSITION_UNKNOWN',
+            'blocked_stations': {},
+            'persistent_state': serial_controller.status_snapshot()['persistent_state'],
         })
         self.assertIsNone(serial_controller._serial)
 
@@ -1832,8 +1887,9 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         self.assertIn('recovery is required', payload['motor_dispatch']['error'])
         self.assertIsNone(controller._serial)
 
-    def _fake_workflow_on_serial(self, port, factory=None):
-        controller = SerialMotorController(serial_instance=port, serial_factory=factory)
+    def _fake_workflow_on_serial(self, port, factory=None, bench_mode='open_only'):
+        with patch.dict(os.environ, {'TAPTRACK_MOTOR_BENCH_MODE': bench_mode}):
+            controller = SerialMotorController(serial_instance=port, serial_factory=factory)
         self.service.motor_controller = controller
         self.service.motor_actuation_enabled = True
         self.assertTrue(self.service.recover_motor_controller(
@@ -1912,6 +1968,20 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         self.assertEqual(history['command_transmitted'], 1)
         self.assertTrue(all(row['status'] == 'FAILED' and not row['command_transmitted']
                             for row in records if row['operation'] == 'CLOSE'))
+
+    def test_four_limit_http_workflow_dispatches_correlated_close(self):
+        serial_port = FakeSerial(bench_mode='four_limits')
+        self._fake_workflow_on_serial(serial_port, bench_mode='four_limits')
+
+        closed = self._finish_bench_workflow('finish_close')
+
+        self.assertEqual(closed['outcome'], 'completed')
+        self.assertTrue(closed['serial_command_sent'])
+        self.assertTrue(closed['close_available'])
+        self.assertEqual(
+            [frame for frame in serial_port.writes if frame.startswith(b'CMD,')],
+            [f'CMD,2,{SESSION},1,2\n'.encode('ascii')],
+        )
 
     def test_interrupted_uuid_open_stays_uncertain_after_communication_reconnect(self):
         interrupted = FakeSerial(command_responses=(response(SESSION, 1, 'ACCEPTED', '1'),))

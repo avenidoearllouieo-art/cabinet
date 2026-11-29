@@ -32,6 +32,7 @@ from motor_controller import (
     MotorOutcome,
     OPEN_REQUEST_EXPIRED,
     SerialMotorController,
+    configured_bench_mode,
 )
 from motor_recovery import MotorRecoveryServer
 from motor_identity import canonical_session_uuid
@@ -250,18 +251,23 @@ def create_motor_controller() -> MockMotorController | SerialMotorController:
             raise RuntimeError('TAPTRACK_MOTOR_ACTUATION_ENABLED cannot be true in mock mode.')
         return MockMotorController()
 
+    bench_mode = configured_bench_mode()
     if actuation_enabled:
-        required_confirmations = (
+        required_confirmations = [
             'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED',
             'TAPTRACK_MOTOR_ESTOP_INSTALLED',
             'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED',
-            'TAPTRACK_MOTOR_BENCH_OPEN_ONLY_CONFIRMED',
             'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED',
-        )
+        ]
+        required_confirmations.append({
+            'open_only': 'TAPTRACK_MOTOR_BENCH_OPEN_ONLY_CONFIRMED',
+            'bidirectional': 'TAPTRACK_MOTOR_BIDIRECTIONAL_CONFIRMED',
+            'four_limits': 'TAPTRACK_MOTOR_FOUR_LIMITS_CONFIRMED',
+        }[bench_mode])
         if any(os.environ.get(name, '').strip().lower() != 'true' for name in required_confirmations):
             raise RuntimeError(
                 'Serial motor actuation requires confirmed limit switches, an emergency stop, '
-                'an approved recovery procedure, verified OPEN-only bench wiring, and an independent hardware stop.'
+                'an approved recovery procedure, verified selected motor protocol, and an independent hardware stop.'
             )
         if (not _workflow_proxy_token()
                 or os.environ.get('TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED') != 'true'):
@@ -1099,10 +1105,17 @@ class NFCServiceState:
 
     def card_detected(self, uid: str, event_id: int | None = None) -> None:
         with self._lock:
+            self.reader_connected = True
             self.uid = uid
             self.state = 'detected'
             self.error = None
             self.event_id = event_id if event_id is not None else self.event_id + 1
+
+    def reader_available(self) -> None:
+        with self._lock:
+            self.reader_connected = True
+            self.state = 'waiting'
+            self.error = None
 
     def card_removed(self) -> None:
         with self._lock:
@@ -1111,6 +1124,7 @@ class NFCServiceState:
 
     def reader_error(self, message: str) -> None:
         with self._lock:
+            self.reader_connected = False
             self.uid = None
             self.state = 'error'
             self.error = message
@@ -1663,7 +1677,11 @@ class NFCService:
                     error='Action state is unavailable; dispatch skipped.',
                 )
 
-            if action == 'CLOSE':
+            close_available = (
+                isinstance(self.motor_controller, SerialMotorController)
+                and self.motor_controller.bench_mode in ('bidirectional', 'four_limits')
+            )
+            if action == 'CLOSE' and not close_available:
                 inhibited_reason, reason_code = CLOSE_UNAVAILABLE, 'bench_open_only'
             elif not self.motor_actuation_enabled:
                 inhibited_reason, reason_code = MOTOR_ACTUATION_DISABLED, 'actuation_disabled'
@@ -1881,10 +1899,14 @@ class NFCService:
             self.motor_controller.start()
         while not self._stop_event.is_set():
             try:
+                connect_reader = getattr(self.reader, 'connect', None)
+                if callable(connect_reader):
+                    if not connect_reader():
+                        raise ReaderUnavailable('IC Reader was not found.')
+                    self.state.reader_available()
                 uid = self.reader.wait_for_card()
                 if not uid:
                     continue
-                self.state.reader_connected = True
                 self.process_uid(uid)
                 self.reader.wait_for_removal()
                 self.state.card_removed()
