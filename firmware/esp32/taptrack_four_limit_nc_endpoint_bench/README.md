@@ -91,14 +91,40 @@ This procedure is not a Cabinet UI test and must not create, complete, or modify
 
 Keep 24 V isolated until the unloaded procedure is approved. The utility opens the serial port, changes the four-limit profile explicitly, sends commands one at a time, and maintains the 250 ms PING heartbeat. It does not use NFC, Cabinet, Django, or the production database.
 
+Status-only verification, with no SPEED or CMD frames:
+
 ```powershell
-python -B tools\taptrack_motor_bench_console.py --device COM7 --profile conservative --command 1 --transaction-start 1
-python -B tools\taptrack_motor_bench_console.py --device COM7 --profile conservative --command 2 --transaction-start 2
-python -B tools\taptrack_motor_bench_console.py --device COM7 --profile conservative --command 3 --transaction-start 3
-python -B tools\taptrack_motor_bench_console.py --device COM7 --profile conservative --command 4 --transaction-start 4
+.\.venv\Scripts\python.exe -B tools\taptrack_motor_bench_console.py --status-only --device COM4
 ```
 
-Use `--profile medium` or `--profile fast` only after a qualified supervised test and never rely on unloaded RPM for loaded-shutter suitability. Record all terminal frames and status fields without recording member identities. Do not connect the shutter or claim Cabinet opening/closing success from detached motor pulses.
+Conservative Station 1 OPEN/CLOSE:
+
+```powershell
+.\.venv\Scripts\python.exe -B tools\taptrack_motor_bench_console.py --device COM4 --profile conservative --command 1
+.\.venv\Scripts\python.exe -B tools\taptrack_motor_bench_console.py --device COM4 --profile conservative --command 2
+```
+
+Conservative Station 2 OPEN/CLOSE:
+
+```powershell
+.\.venv\Scripts\python.exe -B tools\taptrack_motor_bench_console.py --device COM4 --profile conservative --command 3
+.\.venv\Scripts\python.exe -B tools\taptrack_motor_bench_console.py --device COM4 --profile conservative --command 4
+```
+
+Medium and fast supervised profiles:
+
+```powershell
+.\.venv\Scripts\python.exe -B tools\taptrack_motor_bench_console.py --device COM4 --profile medium --command 1
+.\.venv\Scripts\python.exe -B tools\taptrack_motor_bench_console.py --device COM4 --profile fast --command 1
+```
+
+Use `--transaction-start <new-id>` only when an explicit firmware-history-compatible ID is required. Otherwise the console derives `last_transaction + 1` from STATUS. Never reuse or replay a transaction ID. The console sends PING every 250 ms while waiting and stops without another CMD on rejection, timeout, missing terminal response, or safety fault.
+
+Use `--profile medium` or `--profile fast` only after a qualified supervised test and never rely on unloaded RPM for loaded-shutter suitability.
+
+For emergency-stop testing, keep the cutoff and E-stop accessible, isolate the 24 V supply, apply the isolated E-stop, then run `--status-only`. It must report the active stop latch and send no CMD. Restart/recovery requires the approved physical procedure and ESP32 power cycle; do not use a bench console command to clear the latch.
+
+For communication-loss testing, start an unloaded command under direct supervision, then physically disconnect USB or remove host serial ownership for more than 750 ms. The firmware must stop STEP pulses and report `COMMUNICATION_LOST` or movement uncertainty after reconnect. Do not reconnect and replay the transaction; inspect fresh STATUS and require recovery for any genuine latch. Record all terminal frames and status fields without recording member identities. Do not connect the shutter or claim Cabinet opening/closing success from detached motor pulses.
 
 ## RC3 Pi Configuration Gate
 
