@@ -509,8 +509,10 @@ def build_candidate(source: Path, output_directory: Path, python: str, suffix: s
         payload = scratch / "payload"
         payload.mkdir()
         environment = clean_environment(scratch)
-        npm_config = scratch / "npmrc"
-        npm_config.write_text("", encoding="ascii")
+        npm_user_config = scratch / "npm-user.npmrc"
+        npm_global_config = scratch / "npm-global.npmrc"
+        npm_user_config.write_text("", encoding="ascii")
+        npm_global_config.write_text("", encoding="ascii")
         python_executable = str(Path(python).resolve())
 
         with quarantine_env_files(source, scratch):
@@ -519,8 +521,8 @@ def build_candidate(source: Path, output_directory: Path, python: str, suffix: s
             dependency_audit = check_pi_dependency_closure(pi_directory)
             environment.update(
                 {
-                    "NPM_CONFIG_USERCONFIG": str(npm_config),
-                    "NPM_CONFIG_GLOBALCONFIG": str(npm_config),
+                    "NPM_CONFIG_USERCONFIG": str(npm_user_config),
+                    "NPM_CONFIG_GLOBALCONFIG": str(npm_global_config),
                     "VITE_DJANGO_API_BASE_URL": "/api",
                     "VITE_NFC_BRIDGE_URL": "/nfc-bridge/api/scans",
                     "VITE_DJANGO_SERVER_URL": "http://127.0.0.1:8000",
@@ -533,9 +535,9 @@ def build_candidate(source: Path, output_directory: Path, python: str, suffix: s
                     "--no-audit",
                     "--no-fund",
                     "--userconfig",
-                    str(npm_config),
+                    str(npm_user_config),
                     "--globalconfig",
-                    str(npm_config),
+                    str(npm_global_config),
                     "--registry",
                     "https://registry.npmjs.org/",
                 ],
