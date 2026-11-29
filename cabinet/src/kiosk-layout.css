@@ -33,6 +33,19 @@
   font-size: clamp(13px, 1.35vw, 17px);
 }
 
+.hardware-readiness-banner {
+  z-index: 3;
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 7px clamp(12px, 1.8vw, 24px);
+  border-bottom: 1px solid #e8c35a;
+  background: #fff8df;
+  color: #664d03;
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-align: center;
+}
+
 .screen {
   flex: 1 1 0;
   width: 100%;

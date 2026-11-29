@@ -13,11 +13,30 @@ function jsonResponse(payload, status = 200) {
   }
 }
 
+function readyHardwareStatus() {
+  return jsonResponse({
+    service: 'ready',
+    reader_connected: true,
+    mode: 'hardware',
+    motor: {
+      armed: true,
+      actuation_enabled: true,
+      serial_connection: 'connected',
+      safety_recovery_required: false,
+      stop_latched: false,
+      blocked_stations: {},
+    },
+  })
+}
+
 function createFetchForStation(station, djangoEventId, { photoAvailable = false, unregistered = false, enrollmentStatus = 'pending' } = {}) {
   let photoStatusReads = 0
   let workflowStarted = false
   const fetcher = vi.fn(async (url, options = {}) => {
     const requestUrl = String(url)
+    if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+      return readyHardwareStatus()
+    }
     if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow' && options.method !== 'POST') {
       return jsonResponse({
         mode: 'hardware',
@@ -116,6 +135,9 @@ function createFetchForCloseStation(djangoEventId, memberUid) {
   let closingStarted = false
   return vi.fn(async (url, options = {}) => {
     const requestUrl = String(url)
+    if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+      return readyHardwareStatus()
+    }
     if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow' && options.method !== 'POST') {
       return jsonResponse({
         mode: 'hardware',
@@ -321,12 +343,16 @@ describe('Cabinet photo scan integration', () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await waitFor(() => expect(document.querySelector('.app-root')?.getAttribute('data-motor-ready')).toBe('true'))
     await user.click(await screen.findByRole('button', { name: /close cabinet/i }))
     await user.click(await screen.findByRole('button', { name: /close station 2/i }))
 
-    await waitFor(() => expect(screen.getAllByText('Closed by').length).toBe(2))
-    const closedCountRow = screen.getAllByText('Closed by')[0].closest('.confirm-row')
-    expect(within(closedCountRow).getByText('1')).toBeTruthy()
+    await waitFor(() => {
+      const closingCountRow = screen.getAllByText('Closing attendance')
+        .map((label) => label.closest('.confirm-row'))
+        .find(Boolean)
+      expect(within(closingCountRow).getByText('1')).toBeTruthy()
+    })
     expect(screen.queryByText('Photo Captured')).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -345,6 +371,9 @@ describe('Cabinet photo scan integration', () => {
     let closingStarted = false
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return readyHardwareStatus()
+      }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow' && options.method !== 'POST') {
         return jsonResponse({
           mode: 'hardware',
@@ -387,6 +416,7 @@ describe('Cabinet photo scan integration', () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await waitFor(() => expect(document.querySelector('.app-root')?.getAttribute('data-motor-ready')).toBe('true'))
     await user.click(await screen.findByRole('button', { name: /close cabinet/i }))
     await user.click(await screen.findByRole('button', { name: /close station 2/i }))
     await user.click(await screen.findByRole('button', { name: 'CLOSE CABINET' }))

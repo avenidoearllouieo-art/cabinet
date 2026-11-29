@@ -101,7 +101,7 @@ describe('Cabinet motor dispatch reporting', () => {
 
 describe('Cabinet real NFC bridge mode', () => {
   it('shows bridge unavailability and never renders mock UID controls', async () => {
-    const fetcher = vi.fn(async (url) => {
+    const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         return new Response(JSON.stringify({
@@ -225,7 +225,7 @@ describe('Cabinet real NFC bridge mode', () => {
       role: 'student',
       django_response: { event_id: 8000 + index },
     }))
-    const fetcher = vi.fn(async (url) => {
+    const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
         return new Response(JSON.stringify({ service: 'ready', reader_connected: true }), { status: 200 })
@@ -463,9 +463,10 @@ describe('Cabinet real NFC bridge mode', () => {
           reader_connected: true,
           motor: {
             mode: 'serial',
-            actuation_enabled: false,
-            serial_connection: 'disconnected',
-            armed: false,
+            actuation_enabled: true,
+            serial_connection: 'connected',
+            armed: true,
+            safety_recovery_required: false,
           },
         }), { status: 200 })
       }
@@ -481,10 +482,10 @@ describe('Cabinet real NFC bridge mode', () => {
 
     await user.click(await screen.findByRole('button', { name: /CABINET STATUS/i }))
 
-    expect(await screen.findByText('Motor actuation: Disabled')).toBeTruthy()
+    expect(await screen.findByText('Motor actuation: Enabled')).toBeTruthy()
     expect(screen.getByText('Physical cabinet position: Not reported by controller')).toBeTruthy()
     expect(screen.getByText('Motor controller: Serial controller')).toBeTruthy()
-    expect(screen.getByText('Controller connection: disconnected')).toBeTruthy()
+    expect(screen.getByText('Controller connection: connected')).toBeTruthy()
     expect(screen.getByText('Occupied')).toBeTruthy()
     expect(screen.getByText('Available')).toBeTruthy()
     expect(screen.getByText(/2 participants · opened/)).toBeTruthy()
@@ -498,6 +499,9 @@ describe('Cabinet real NFC bridge mode', () => {
     let scanPolls = 0
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+      }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
           return new Response(JSON.stringify({
@@ -546,6 +550,8 @@ describe('Cabinet real NFC bridge mode', () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await waitFor(() => expect(document.querySelector('.app-root')?.dataset.motorReady).toBe('true'))
+
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
     await screen.findAllByText('Hardware Test Student')
@@ -567,6 +573,9 @@ describe('Cabinet real NFC bridge mode', () => {
     }
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+      }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
           return new Response(JSON.stringify({
@@ -613,6 +622,8 @@ describe('Cabinet real NFC bridge mode', () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await waitFor(() => expect(document.querySelector('.app-root')?.dataset.motorReady).toBe('true'))
+
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
     await user.click(screen.getByRole('button', { name: 'CONTINUE' }))
@@ -633,6 +644,9 @@ describe('Cabinet real NFC bridge mode', () => {
     }
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+      }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
           return new Response(JSON.stringify({
@@ -674,6 +688,8 @@ describe('Cabinet real NFC bridge mode', () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await waitFor(() => expect(document.querySelector('.app-root')?.dataset.motorReady).toBe('true'))
+
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
     await user.click(screen.getByRole('button', { name: 'CONTINUE' }))
@@ -702,6 +718,9 @@ describe('Cabinet real NFC bridge mode', () => {
     let memberScanned = false
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+      }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
           return new Response(JSON.stringify({
@@ -774,6 +793,8 @@ describe('Cabinet real NFC bridge mode', () => {
     vi.stubGlobal('fetch', fetcher)
     const user = userEvent.setup()
     render(<App />)
+
+    await waitFor(() => expect(document.querySelector('.app-root')?.dataset.motorReady).toBe('true'))
 
     await user.click(await screen.findByRole('button', { name: /close cabinet/i }))
     await user.click(await screen.findByRole('button', { name: 'CLOSE STATION 1' }))
@@ -983,6 +1004,9 @@ describe('Cabinet real NFC bridge mode', () => {
     }
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+      }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
           return new Response(JSON.stringify({
@@ -1017,6 +1041,8 @@ describe('Cabinet real NFC bridge mode', () => {
     vi.stubGlobal('fetch', fetcher)
     const user = userEvent.setup()
     render(<App />)
+
+    await waitFor(() => expect(document.querySelector('.app-root')?.dataset.motorReady).toBe('true'))
 
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
