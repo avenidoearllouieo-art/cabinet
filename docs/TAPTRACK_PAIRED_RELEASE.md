@@ -23,192 +23,116 @@ Reconfirm every path before deployment. Read the actual DB and journal paths fro
 
 ## Release Contents
 
-Use the full reviewed commit SHA as the initial release ID. A second packaging attempt for the same commit must use a distinct approved build suffix while retaining the source SHA in the manifest. Never reuse a release directory. One immutable archive contains:
+Use the full reviewed commit SHA followed by a unique build suffix such as `-rc3` as the release ID; retain the unsuffixed source SHA in the manifest. A retry must use a new suffix and archive path. Never overwrite or reuse a release directory. One immutable archive contains:
 
 - `cabinet/dist/`, built with `npm ci` from the exact committed lockfile.
 - NFC runtime modules and requirements required by `nfc_service.py`.
-- The explicit mocked identity runner and its six test modules. Never include or run the physical `test_esp32_handshake.py` diagnostic.
+- The explicit mocked identity runner, its six test modules, and `reconcile_motor_identity.py`, imported by the motor identity tests. The packaging tool audits the local import closure and external requirements. Never include or run the physical `test_esp32_handshake.py` diagnostic.
 - `manifest.json`: release ID, source commit, explicit unapproved activation status, Linux test status, package-lock hash, Node/npm/Vite versions, build command, and hashes for every payload file.
 - `SHA256SUMS` for every payload file except the checksum file itself. Record the archive SHA-256 separately through a trusted channel.
 
-Exclude credentials, `.env` files, API keys, `node_modules`, virtual environments, databases/sidecars, media, motor journal/state, runtime sockets, firmware, generated release-output from Git, and obsolete backup sources. The manifest is not a signature.
+Exclude credentials, `.env` files, `.npmrc`, API keys, `node_modules`, virtual environments, databases/sidecars, media, motor journal/state, runtime sockets, firmware, generated release-output from Git, and obsolete backup sources. The tracked `cabinet/.env.production` contains public same-origin paths according to `cabinet/README.md`; it is still quarantined from build input and never copied. The packaging tool quarantines every non-example `.env*` file and every `.npmrc` in the disposable checkout, restores them in `finally`, and logs paths only. It also removes inherited credential-like variables and all `VITE_*`, `DEVICE_API_KEY`, and `TAPTRACK_*` values from child processes; only explicit non-secret proxy paths are supplied. Never print environment contents. If a credential is found in a tracked file or build output, stop and rotate it separately. The manifest is not a signature.
 
 ## Clean-Commit Build
 
-Run after all three commits are complete. This creates an unapproved candidate from a detached clean checkout of the exact final commit, not the dirty working tree. Linux staging tests remain pending; do not activate this artifact. Output below is under `%TEMP%` and does not touch the live Cabinet directory.
+Run after all three commits are complete. Create a detached clean worktree at the exact final commit. Keep the output directory outside that worktree so generated artifacts are never staged. The version-controlled tool runs the complete Cabinet suite and mocked Pi suite, audits the import/requirements closure, builds the Cabinet, packages the explicit allowlist, extracts and tests the archive independently of the repository, and refuses to overwrite an existing version. It quarantines and restores `.env*` and `.npmrc` files in the disposable checkout without reading or logging their values.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path '.').Path
-$Commit = '<approved-full-commit-sha>'
+$Commit = '<full-commit-sha>'
 $Work = Join-Path $env:TEMP "taptrack-clean-$Commit"
-$Payload = Join-Path $env:TEMP "taptrack-payload-$Commit"
-$ReleaseId = $Commit
-$Archive = Join-Path $env:TEMP "taptrack-paired-$ReleaseId.tar.gz"
-if (Test-Path $Work) { throw 'Clean checkout already exists; choose a fresh path.' }
-if (Test-Path $Payload) { throw 'Payload already exists; choose a fresh release ID.' }
-git clone --no-hardlinks --no-checkout $Repo $Work
-if ($LASTEXITCODE -ne 0) { throw 'Could not clone repository.' }
-git -C $Work checkout --detach $Commit
-if ($LASTEXITCODE -ne 0) { throw 'Could not check out reviewed commit.' }
-if (git -C $Work status --porcelain --untracked-files=all) { throw 'Checkout is not clean.' }
-foreach ($IgnoredEnv in @('.env', '.env.local', '.env.production', '.env.production.local')) {
-  if (Test-Path -LiteralPath (Join-Path $Work "cabinet\$IgnoredEnv")) { throw "Ignored build environment file present: $IgnoredEnv" }
-}
-New-Item -ItemType Directory -Force -Path (Join-Path $Payload 'cabinet') | Out-Null
-$InheritedViteEnv = @{}
-Get-ChildItem Env: | Where-Object { $_.Name -like 'VITE_*' } | ForEach-Object {
-  $InheritedViteEnv[$_.Name] = $_.Value
-  Remove-Item "Env:$($_.Name)"
-}
-$InheritedDeviceApiKey = [Environment]::GetEnvironmentVariable('DEVICE_API_KEY', 'Process')
-Remove-Item Env:DEVICE_API_KEY -ErrorAction SilentlyContinue
-$env:VITE_NFC_BRIDGE_URL = '/nfc-bridge/api/scans'
-$env:VITE_DJANGO_API_BASE_URL = '/api'
-Push-Location (Join-Path $Work 'cabinet')
-try {
-  npm ci
-  if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
-  npm test
-  if ($LASTEXITCODE -ne 0) { throw 'Cabinet test suite failed.' }
-  npm run build -- --outDir (Join-Path $Payload 'cabinet\dist')
-  if ($LASTEXITCODE -ne 0) { throw 'Cabinet production build failed.' }
-  $ViteVersion = node -p "require('./node_modules/vite/package.json').version"
-} finally {
-  Pop-Location
-  Get-ChildItem Env: | Where-Object { $_.Name -like 'VITE_*' } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
-  foreach ($Name in $InheritedViteEnv.Keys) { Set-Item "Env:$Name" $InheritedViteEnv[$Name] }
-  if ($null -ne $InheritedDeviceApiKey) { Set-Item Env:DEVICE_API_KEY $InheritedDeviceApiKey }
-}
-$BuiltBundle = Get-ChildItem -LiteralPath (Join-Path $Payload 'cabinet\dist\assets') -Filter '*.js' -File
-foreach ($Pattern in @('X-API-Key', 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY', 'https?://[^"'' ]+:[^"'' ]+@')) {
-  if (Select-String -LiteralPath $BuiltBundle.FullName -Pattern $Pattern -Quiet) { throw "Credential-like content found in built JavaScript: $Pattern" }
-}
-Push-Location (Join-Path $Work 'pi_service')
-$env:PYTHONPATH = Join-Path $Work 'pi_service'
-& (Join-Path $Repo '.venv\Scripts\python.exe') -B run_identity_tests.py
-if ($LASTEXITCODE -ne 0) { throw 'Mocked Pi identity suite failed.' }
-Remove-Item Env:\PYTHONPATH
-Pop-Location
-```
-
-Copy this explicit runtime/test allowlist from the clean checkout into `$Payload\pi_service`. It covers modules imported by the service and the runner's fixed test list. Do not copy backups, `nfc_service.py.before-*`, `test_esp32_handshake.py`, environment files, or the whole repository:
-
-```powershell
-$PiFiles = @(
-  'nfc_service.py',
-  'motor_controller.py',
-  'motor_identity.py',
-  'motor_recovery.py',
-  'password_reset_service.py',
-  'reader_adapters.py',
-  'workflow_timing.py',
-  'requirements.txt',
-  'run_identity_tests.py',
-  'test_motor_controller.py',
-  'test_motor_recovery.py',
-  'test_nfc_service.py',
-  'test_password_reset_service.py',
-  'test_motor_identity.py',
-  'test_motor_connection.py'
-)
-foreach ($Relative in $PiFiles) {
-  $Source = Join-Path (Join-Path $Work 'pi_service') $Relative
-  if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) { throw "Missing release input: $Relative" }
-  $Target = Join-Path (Join-Path $Payload 'pi_service') $Relative
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Target) | Out-Null
-  Copy-Item -LiteralPath $Source -Destination $Target
-}
-```
-
-Generate a manifest from the completed payload, then checksums and the archive:
-
-```powershell
-$ManifestFiles = Get-ChildItem -LiteralPath $Payload -File -Recurse |
-  Sort-Object FullName |
-  ForEach-Object {
-    [ordered]@{
-      path = $_.FullName.Substring($Payload.Length + 1).Replace('\', '/')
-      sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
-    }
-  }
-$Manifest = [ordered]@{
-  schema_version = 1
-  release_id = $ReleaseId
-  source_commit = $Commit
-  activation_status = 'UNAPPROVED: Linux staging tests pending; activation prohibited'
-  linux_staging_tests = 'NOT_RUN'
-  built_utc = (Get-Date).ToUniversalTime().ToString('o')
-  node = (node --version)
-  npm = (npm --version)
-  vite = $ViteVersion
-  python = ((& (Join-Path $Repo '.venv\Scripts\python.exe') --version) -join '')
-  build_command = 'npm ci; npm test; npm run build -- --outDir <payload>/cabinet/dist'
-  cabinet_package_lock_sha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $Work 'cabinet\package-lock.json')).Hash.ToLowerInvariant()
-  pi_requirements_sha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $Work 'pi_service\requirements.txt')).Hash.ToLowerInvariant()
-  files = $ManifestFiles
-}
-$Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-$ManifestJson = $Manifest | ConvertTo-Json -Depth 8
-[System.IO.File]::WriteAllText((Join-Path $Payload 'manifest.json'), $ManifestJson, $Utf8NoBom)
-
-$ChecksumLines = Get-ChildItem -LiteralPath $Payload -File -Recurse |
-  Sort-Object FullName |
-  ForEach-Object {
-    $Relative = $_.FullName.Substring($Payload.Length + 1).Replace('\', '/')
-    $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
-    "$Hash  $Relative"
-  }
-[System.IO.File]::WriteAllText((Join-Path $Payload 'SHA256SUMS'), (($ChecksumLines -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
-tar -czf $Archive -C $Payload .
-if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed.' }
+$Output = Join-Path $Repo 'release-output'
+$Python = Join-Path $Repo '.venv\Scripts\python.exe'
+$ReleaseId = "$Commit-rc3"
+$Archive = Join-Path $Output "taptrack-paired-$ReleaseId.tar.gz"
+if (Test-Path -LiteralPath $Work) { throw 'Clean worktree path already exists.' }
+git worktree add --detach $Work $Commit
+if ($LASTEXITCODE -ne 0) { throw 'Could not create clean worktree.' }
+if (git -C $Work status --porcelain --untracked-files=all) { throw 'Worktree is not clean.' }
+& $Python (Join-Path $Work 'tools\taptrack_paired_release.py') build `
+  --source $Work --output-directory $Output --python $Python --suffix rc3
+if ($LASTEXITCODE -ne 0) { throw 'Candidate build or extracted-artifact validation failed.' }
+& $Python (Join-Path $Work 'tools\taptrack_paired_release.py') validate `
+  --archive $Archive --python $Python
+if ($LASTEXITCODE -ne 0) { throw 'Independent extracted-artifact validation failed.' }
 Get-FileHash -Algorithm SHA256 -LiteralPath $Archive
 ```
 
-The manifest hashes the payload before the manifest exists; `SHA256SUMS` includes the manifest. The archive hash covers both. Record exact installed Python package versions from the staging interpreter as staging evidence; do not install or upgrade packages in the commissioned virtualenv. Transfer the archive and separately recorded hash using the approved authenticated account. Never place secrets in the artifact.
+The tool owns the Pi runtime/test allowlist and rejects missing local imports or external dependencies absent from `requirements.txt`. It includes `reconcile_motor_identity.py`, but never includes backup sources or `test_esp32_handshake.py`. It emits `manifest.json`, hashes every payload file in the manifest, and writes `SHA256SUMS` for every file except itself. The archive SHA-256 is written to the adjacent `.sha256` sidecar. Its exact archive filename is `taptrack-paired-<release-id>.tar.gz`; use that same filename for transfer and staging. The manifest records Windows/source test results but always leaves Linux staging as `NOT_RUN` and activation `UNAPPROVED_PENDING_LINUX_TESTS`. The manifest is not a signature. Never transfer or place secrets in the artifact.
 
 ## Linux Staging
 
-Stage into a new release directory, never over the active release. Verify the archive hash before extraction and every checksum afterward. Do not install dependencies into the commissioned virtualenv.
+Stage into a new release directory, never over the active release. The archive uses the exact local filename `taptrack-paired-$RELEASE.tar.gz`; preserve it unchanged during transfer. Verify its out-of-band hash before extraction and every payload checksum afterward. Do not install dependencies into the commissioned virtualenv. Staging tests run in an OS-level systemd sandbox with private devices, network, and `/tmp`, read-only source/venv mounts, a writable temporary test root, and service data/config paths inaccessible.
 
 ```bash
 set -euo pipefail
-RELEASE='<reviewed-commit-and-build-id>'
+RELEASE='<full-commit-sha-rc3>'
 EXPECTED_ARCHIVE_SHA256='<recorded-out-of-band-sha256>'
-ARCHIVE="/home/taptrack/$RELEASE.tar.gz"
+ARCHIVE="/home/taptrack/taptrack-paired-$RELEASE.tar.gz"
 RELEASE_ROOT=/home/taptrack/taptrack-releases
 RELEASE_DIR="$RELEASE_ROOT/$RELEASE"
-ACTIVE_PYTHON=/home/taptrack/tap-track/pi_service/.venv/bin/python
-TEST_ROOT=$(sudo -u taptrack mktemp -d "/tmp/taptrack-tests-$RELEASE.XXXXXX")
-trap 'sudo -u taptrack rm -rf -- "$TEST_ROOT"' EXIT
+ACTIVE_VENV=/home/taptrack/tap-track/pi_service/.venv
+ACTIVE_PYTHON="$ACTIVE_VENV/bin/python"
+TEST_ROOT="/var/tmp/taptrack-tests-$RELEASE"
 printf '%s  %s\n' "$EXPECTED_ARCHIVE_SHA256" "$ARCHIVE" | sha256sum --check -
 test ! -e "$RELEASE_DIR" && test ! -L "$RELEASE_DIR"
-sudo install -d -o taptrack -g taptrack -m 0750 "$RELEASE_ROOT" "$RELEASE_DIR"
-sudo -u taptrack tar -xzf "$ARCHIVE" -C "$RELEASE_DIR"
-cd "$RELEASE_DIR"
-sha256sum --check SHA256SUMS
+sudo install -d -o root -g taptrack -m 0750 "$RELEASE_ROOT" "$RELEASE_DIR"
+sudo tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE" -C "$RELEASE_DIR"
+(
+  cd "$RELEASE_DIR"
+  sha256sum --strict -c SHA256SUMS
+)
+python3 - "$RELEASE_DIR/manifest.json" "$RELEASE" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+assert manifest['release_id'] == sys.argv[2]
+assert manifest['activation_status'] == 'UNAPPROVED_PENDING_LINUX_TESTS'
+assert manifest['linux_staging_tests']['status'] == 'NOT_RUN'
+print('Manifest identity and unapproved status verified.')
+PY
 sudo chown -R root:taptrack "$RELEASE_DIR"
 sudo find "$RELEASE_DIR" -type d -exec chmod 0550 {} +
 sudo find "$RELEASE_DIR" -type f -exec chmod 0440 {} +
-sudo -u taptrack "$ACTIVE_PYTHON" -m pip check
-sudo -u taptrack env -u TAPTRACK_MOTOR_STATE_PATH -u TAPTRACK_MOTOR_SERIAL_DEVICE \
-  TAPTRACK_NFC_DB_PATH="$TEST_ROOT/nfc-events.sqlite3" PYTHONPATH="$RELEASE_DIR/pi_service" \
-  "$ACTIVE_PYTHON" -B "$RELEASE_DIR/pi_service/run_identity_tests.py"
+sudo install -d -o taptrack -g taptrack -m 0700 "$TEST_ROOT"
+
+sudo systemd-run --wait --pipe --collect \
+  --unit="taptrack-rc-$RELEASE-tests" \
+  --service-type=exec \
+  --property=User=taptrack \
+  --property=Group=taptrack \
+  --property=PrivateDevices=yes \
+  --property=PrivateNetwork=yes \
+  --property=PrivateTmp=yes \
+  --property=ProtectSystem=strict \
+  --property=ProtectHome=tmpfs \
+  --property=NoNewPrivileges=yes \
+  --property=RestrictAddressFamilies="AF_UNIX AF_INET" \
+  --property=RuntimeMaxSec=10min \
+  --property="BindReadOnlyPaths=$ACTIVE_VENV $RELEASE_DIR" \
+  --property="ReadWritePaths=$TEST_ROOT" \
+  --property="InaccessiblePaths=-/var/lib/taptrack -/run/taptrack -/run/taptrack-cabinet -/etc/taptrack -/home/taptrack/.ssh -/home/taptrack/.config" \
+  /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LANG=C.UTF-8 \
+  /bin/bash -c '
+    set -euo pipefail
+    ACTIVE_PYTHON="$1"
+    RELEASE_DIR="$2"
+    TEST_ROOT="$3"
+    TEST_DIR=$(mktemp -d "$TEST_ROOT/worker.XXXXXX")
+    trap '\''rm -rf -- "$TEST_DIR"'\'' EXIT
+    export PYTHONPATH="$RELEASE_DIR/pi_service"
+    export TAPTRACK_NFC_DB_PATH="$TEST_DIR/nfc-events.sqlite3"
+    cd "$RELEASE_DIR/pi_service"
+    "$ACTIVE_PYTHON" -B -m pip check
+    "$ACTIVE_PYTHON" -B -m unittest -v test_motor_recovery.MotorRecoverySocketTests
+    "$ACTIVE_PYTHON" -B run_identity_tests.py
+  ' bash "$ACTIVE_PYTHON" "$RELEASE_DIR" "$TEST_ROOT"
 ```
 
-Keep one Bash session open through both test blocks so the temporary directory and cleanup trap remain active. The runner injects a failing `serial.Serial` stub, directs default SQLite use to `TEST_ROOT`, unsets the persistent motor journal/device overrides, and loads a fixed mocked suite. Controller tests use temporary journal files or test doubles; socket tests bind only temporary paths. Do not use unittest discovery or run `test_esp32_handshake.py`. On Linux, run all five socket tests explicitly as well as the full suite:
-
-```bash
-cd "$RELEASE_DIR/pi_service"
-sudo -u taptrack env -u TAPTRACK_MOTOR_STATE_PATH -u TAPTRACK_MOTOR_SERIAL_DEVICE \
-  TAPTRACK_NFC_DB_PATH="$TEST_ROOT/nfc-events.sqlite3" PYTHONPATH="$PWD" \
-  "$ACTIVE_PYTHON" -B -m unittest -v test_motor_recovery.MotorRecoverySocketTests
-sudo -u taptrack env -u TAPTRACK_MOTOR_STATE_PATH -u TAPTRACK_MOTOR_SERIAL_DEVICE \
-  TAPTRACK_NFC_DB_PATH="$TEST_ROOT/nfc-events.sqlite3" PYTHONPATH="$PWD" \
-  "$ACTIVE_PYTHON" -B run_identity_tests.py
-```
-
-The tests must use mocks and temporary local Unix sockets only; no physical serial port, motor, production DB, or ESP32 may be contacted. The explicit `env -u` options plus the unique `TEST_ROOT` make default database use temporary and prevent the suite from reading or writing service journal/device paths.
+The systemd sandbox starts with an empty environment and cannot access the production DB, persistent motor journal, service runtime directories, environment files, SSH files, host network, or physical devices. `PrivateNetwork=yes` still permits the suite's loopback-only HTTP fakes; only `AF_UNIX` and `AF_INET` are allowed. The test runner replaces `serial.Serial` with a failing stub. Its database and any socket/journal fixtures live under the per-run temporary directory, removed by the trap. Require `pip check`, all five `MotorRecoverySocketTests`, and the complete fixed mocked suite to pass. Do not use unittest discovery or run `test_esp32_handshake.py`. These staging results do not authorize activation; the artifact manifest remains unapproved until a separately reviewed release process records the Linux gate and explicit approval.
 
 ## Read-Only Preflight and Backups
 
@@ -293,14 +217,16 @@ for FILE in "${PRESERVED_FILES[@]}"; do
   sudo test -f "$FILE"
   sudo cp -a --parents -- "$FILE" "$BACKUP/config/files"
 done
-sudo chmod -R go-rwx "$BACKUP/config"
+sudo find "$BACKUP/config" -type d -exec chmod 0700 {} +
+sudo find "$BACKUP/config" -type f -exec chmod 0600 {} +
 ```
 
-Schedule maintenance, stop accepting Cabinet workflows, and confirm no workflow/recovery request is in flight. Stop only the two TapTrack systemd services. Read and verify actual DB and journal paths before backup. Once NFC is stopped, copy the DB and any `-wal`/`-shm` sidecars together; copy the journal and record if it is absent. Keep backups root-readable only.
+Schedule maintenance and stop accepting Cabinet workflows. Before software maintenance, physically disconnect and lock out motor power at the motor supply, then independently verify that the motor cannot move. Keep physical power isolated for all staging, activation checks, and reboot verification; software inhibit alone is not maintenance isolation. Confirm no workflow/recovery request is in flight. Persistently mask and stop only the two TapTrack services so a reboot during maintenance cannot restart them. Read and verify actual DB and journal paths before backup. Once NFC is stopped, copy the DB and any `-wal`/`-shm` sidecars together; copy the journal and record if it is absent. Keep every backup directory root-owned mode `0700` and every backup file root-owned mode `0600`.
 
 ```bash
-sudo systemctl stop taptrack-cabinet.service
-sudo systemctl stop taptrack-nfc.service
+sudo systemctl mask --now taptrack-cabinet.service taptrack-nfc.service
+systemctl is-enabled taptrack-cabinet.service taptrack-nfc.service
+systemctl is-active taptrack-cabinet.service taptrack-nfc.service || true
 sudo install -d -o root -g root -m 0700 "$BACKUP/data"
 ```
 
@@ -318,12 +244,25 @@ if sudo test -f "$JOURNAL_PATH"; then
 else
   printf '%s\n' 'Journal file absent before activation; no file was created.' | sudo tee "$BACKUP/data/journal-absent.txt" >/dev/null
 fi
-sudo find "$BACKUP" -type f -exec sha256sum {} \; | sudo tee "$BACKUP/SHA256SUMS"
+sudo bash -euo pipefail -c '
+  cd "$1"
+  umask 077
+  find . -type f ! -name SHA256SUMS ! -name .SHA256SUMS.tmp -print0 \
+    | sort -z \
+    | xargs -0 -r sha256sum > .SHA256SUMS.tmp
+  mv .SHA256SUMS.tmp SHA256SUMS
+  find . -type d -exec chmod 0700 {} +
+  find . -type f -exec chmod 0600 {} +
+' bash "$BACKUP"
+sudo test "$(stat -c '%a:%U:%G' "$BACKUP")" = '700:root:root'
+sudo test "$(stat -c '%a:%U:%G' "$BACKUP/SHA256SUMS")" = '600:root:root'
 ```
+
+`SHA256SUMS` is created after enumerating the other backup files and is explicitly excluded from its own input. It is not self-hashed. Verify the list with `cd "$BACKUP" && sha256sum --strict -c SHA256SUMS`; do not print DB, event, or journal contents.
 
 ## Activation Without Nginx Configuration Changes
 
-Keep both services stopped and the inhibit effective during pointer changes. Preserve HTTPS origin/certificate, Basic Auth, systemd units, environment files, workflow ingress, and kiosk autostart.
+Keep both services persistently masked and stopped, the motor power physically isolated, and the actuation inhibit effective during pointer changes. Preserve HTTPS origin/certificate, Basic Auth, systemd units, environment files, workflow ingress, and kiosk autostart. Do not unmask services until Linux staging tests pass and activation receives separate approval.
 
 Atomically update the existing NFC pointer to the new `pi_service` directory:
 
@@ -370,18 +309,62 @@ For future releases, use a temporary symlink and `mv -Tf` to atomically replace 
 
 ## Activation Verification
 
-Start NFC first, verify the pointer, status, and cursor API, then start only the Cabinet systemd service. Keep actuation disabled:
+Only after Linux staging passes and a separate activation approval is recorded may services be unmasked. Keep physical motor power disconnected and actuation disabled. Every readiness loop below is bounded; on any failure, the trap persistently masks and stops both services so a reboot cannot restart them:
 
 ```bash
+set -euo pipefail
+RELEASE='<full-commit-sha-rc3>'
+LOCAL_INDEX=''
+fail_safe() {
+  local exit_code=$?
+  trap - ERR INT TERM
+  sudo systemctl mask --now taptrack-cabinet.service taptrack-nfc.service || true
+  if [[ -n "$LOCAL_INDEX" ]]; then rm -f -- "$LOCAL_INDEX"; fi
+  if [[ "$exit_code" -eq 0 ]]; then exit_code=1; fi
+  exit "$exit_code"
+}
+wait_active() {
+  local unit="$1"
+  for attempt in $(seq 1 30); do
+    systemctl is-active --quiet "$unit" && return 0
+    sleep 1
+  done
+  echo "Timed out waiting for $unit to become active." >&2
+  return 1
+}
+wait_http() {
+  local url="$1"
+  shift
+  for attempt in $(seq 1 30); do
+    if curl --fail --silent --show-error --connect-timeout 2 --max-time 5 "$@" \
+      --output /dev/null "$url"; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Timed out waiting for local endpoint readiness." >&2
+  return 1
+}
+trap fail_safe ERR INT TERM
+sudo systemctl unmask taptrack-cabinet.service taptrack-nfc.service
 sudo systemctl start taptrack-nfc.service
-sudo systemctl is-active --quiet taptrack-nfc.service
-RELEASE='<reviewed-commit-and-build-id>'
+wait_active taptrack-nfc.service
 test "$(readlink -f /home/taptrack/tap-track-clean/pi_service/release-current)" = "/home/taptrack/taptrack-releases/$RELEASE/pi_service"
-curl --fail --silent --show-error http://127.0.0.1:5001/nfc/status | python3 -c 'import json,sys; m=json.load(sys.stdin)["motor"]; assert m["actuation_enabled"] is False and m["armed"] is False'
-curl --fail --silent --show-error 'http://127.0.0.1:5001/api/scans?tail=1' | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["events"] == [] and type(p["next_cursor"]) is int and p["has_more"] is False'
-curl --fail --silent --show-error 'http://127.0.0.1:5001/api/scans?after=0&limit=50'
+wait_http http://127.0.0.1:5001/nfc/status
+curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  http://127.0.0.1:5001/nfc/status \
+  | python3 -c 'import json,sys; m=json.load(sys.stdin)["motor"]; assert m["actuation_enabled"] is False and m["armed"] is False'
+
+# Tail establishes the cursor without returning historical scan contents.
+TAIL_JSON=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  'http://127.0.0.1:5001/api/scans?tail=1')
+CURSOR=$(printf '%s' "$TAIL_JSON" | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["events"] == [] and type(p["next_cursor"]) is int and p["has_more"] is False; print(p["next_cursor"])')
+NEXT_JSON=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+  "http://127.0.0.1:5001/api/scans?after=$CURSOR&limit=50")
+printf '%s' "$NEXT_JSON" | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["events"] == [] and type(p["next_cursor"]) is int; print("Scan cursor verified; no historical event data emitted.")'
+unset TAIL_JSON NEXT_JSON
 sudo systemctl start taptrack-cabinet.service
-sudo systemctl is-active --quiet taptrack-cabinet.service
+wait_active taptrack-cabinet.service
 sudo -u taptrack /usr/sbin/nginx -t -p /home/taptrack/tap-track-clean/cabinet/ -c /home/taptrack/tap-track-clean/cabinet/deploy/nginx.conf
 test "$(readlink -f /home/taptrack/tap-track-clean/cabinet/dist)" = "/home/taptrack/taptrack-releases/$RELEASE/cabinet/dist"
 test -s /home/taptrack/tap-track-clean/cabinet/dist/index.html
@@ -409,42 +392,72 @@ print(f'Verified {len(references)} local Cabinet assets.')
 PY
 CABINET_ORIGIN=https://192.168.1.45:5177
 CABINET_USER='<existing-kiosk-username>'
-curl --fail --silent --show-error --user "$CABINET_USER" \
-  --output "$BACKUP/data/cabinet-index.html" "$CABINET_ORIGIN/"
-cmp --silent "$BACKUP/data/cabinet-index.html" \
+LOCAL_INDEX=$(mktemp)
+chmod 0600 "$LOCAL_INDEX"
+wait_http "$CABINET_ORIGIN/" --resolve 192.168.1.45:5177:127.0.0.1 \
+  --noproxy '*' --user "$CABINET_USER"
+curl --fail --silent --show-error --connect-timeout 2 --max-time 10 \
+  --resolve 192.168.1.45:5177:127.0.0.1 --noproxy '*' --user "$CABINET_USER" \
+  --output "$LOCAL_INDEX" "$CABINET_ORIGIN/"
+cmp --silent "$LOCAL_INDEX" \
   "/home/taptrack/taptrack-releases/$RELEASE/cabinet/dist/index.html"
+rm -f -- "$LOCAL_INDEX"
+LOCAL_INDEX=''
+trap - ERR INT TERM
 ```
 
-Check tail JSON is empty with an integer `next_cursor` and `has_more: false`; ordinary polls use `after`/`limit=50`. `curl --user "$CABINET_USER"` prompts for the existing Basic Auth password; do not put it in shell history. In the authenticated Cabinet browser, confirm the index and every referenced JS/CSS request return successfully. Confirm certificate, origin, authentication, systemd user, and Nginx config/prefix are unchanged. Verify the initial tail request then `after` polling; do not actuate the cabinet.
+The HTTPS check preserves the original `192.168.1.45` Host and TLS SNI while `--resolve` maps the connection locally to `127.0.0.1`; `--noproxy '*'` prevents an inherited proxy from routing it elsewhere. Certificate verification remains enabled. `curl --user "$CABINET_USER"` prompts for the existing Basic Auth password; do not put it in shell history. In the authenticated Cabinet browser, confirm the index and every referenced JS/CSS request return successfully. Confirm certificate, origin, authentication, systemd user, and Nginx config/prefix are unchanged. Never request scans from cursor zero or print scan payloads; the tail and follow-up checks above assert emptiness while revealing no historical NFC identities. Do not actuate the cabinet.
 
 Verify the active NFC process still has actuation false and the controller disarmed. Verify DB path/history and journal path/content remain present and unchanged by deployment.
 
 ## Reboot Check and Fail-Safe Recovery
 
-Reboot verification is a separate approved maintenance action. With the inhibit still effective, reboot only in the approved window. After SSH reconnects, run:
+Reboot verification is a separate approved maintenance action. Keep the motor power physically isolated and the actuation inhibit effective. If any verification fails, the trap below persistently masks and stops both TapTrack services before another reboot. Do not remove the masks unless the full gate has passed and separate approval is recorded. After SSH reconnects, run:
 
 ```bash
 set -euo pipefail
-RELEASE='<reviewed-commit-and-build-id>'
+RELEASE='<full-commit-sha-rc3>'
 DB_PATH='<verified-active-sqlite-path>'
 JOURNAL_PATH='<verified-active-motor-journal-path>'
+fail_safe() {
+  local exit_code=$?
+  trap - ERR INT TERM
+  sudo systemctl mask --now taptrack-cabinet.service taptrack-nfc.service || true
+  if [[ "$exit_code" -eq 0 ]]; then exit_code=1; fi
+  exit "$exit_code"
+}
+trap fail_safe ERR INT TERM
+wait_active() {
+  local unit="$1"
+  for attempt in $(seq 1 30); do
+    systemctl is-active --quiet "$unit" && return 0
+    sleep 1
+  done
+  echo "Timed out waiting for $unit." >&2
+  return 1
+}
 systemctl is-enabled taptrack-nfc.service taptrack-cabinet.service
-systemctl is-active --quiet taptrack-nfc.service taptrack-cabinet.service
+wait_active taptrack-nfc.service
+wait_active taptrack-cabinet.service
 test "$(readlink -f /home/taptrack/tap-track-clean/pi_service/release-current)" = "/home/taptrack/taptrack-releases/$RELEASE/pi_service"
 test "$(readlink -f /home/taptrack/tap-track-clean/cabinet/dist)" = "/home/taptrack/taptrack-releases/$RELEASE/cabinet/dist"
 sudo -u taptrack /usr/sbin/nginx -t -p /home/taptrack/tap-track-clean/cabinet/ -c /home/taptrack/tap-track-clean/cabinet/deploy/nginx.conf
 test -s /home/taptrack/tap-track-clean/cabinet/dist/index.html
 test -f "$DB_PATH"
 if [[ -f "$JOURNAL_PATH" ]]; then test -s "$JOURNAL_PATH"; fi
-curl --fail --silent --show-error http://127.0.0.1:5001/nfc/status | python3 -c 'import json,sys; m=json.load(sys.stdin)["motor"]; assert m["actuation_enabled"] is False and m["armed"] is False'
-curl --fail --silent --show-error 'http://127.0.0.1:5001/api/scans?tail=1' | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["events"] == [] and type(p["next_cursor"]) is int and p["has_more"] is False'
+curl --fail --silent --show-error --connect-timeout 2 --max-time 5 http://127.0.0.1:5001/nfc/status | python3 -c 'import json,sys; m=json.load(sys.stdin)["motor"]; assert m["actuation_enabled"] is False and m["armed"] is False'
+TAIL_JSON=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 5 'http://127.0.0.1:5001/api/scans?tail=1')
+CURSOR=$(printf '%s' "$TAIL_JSON" | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["events"] == [] and type(p["next_cursor"]) is int and p["has_more"] is False; print(p["next_cursor"])')
+NEXT_JSON=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 5 "http://127.0.0.1:5001/api/scans?after=$CURSOR&limit=50")
+printf '%s' "$NEXT_JSON" | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["events"] == [] and type(p["next_cursor"]) is int; print("Scan cursor verified; no historical event data emitted.")'
+unset TAIL_JSON NEXT_JSON
 ```
 
 Then verify the original HTTPS/auth/certificate behavior in the Cabinet browser and confirm the DB event history and journal state against the protected pre-deployment record. Do not compare a live journal byte-for-byte if normal startup safely advances its status; verify its path and preserved state instead.
 
 Never automatically roll back to NFC release `4bec237b162cb2d97304744a86aaa4bc00c770b7`. Before activation, identify and independently test a compatible paired fallback. A fallback is valid only if its NFC tail contract matches its Cabinet cursor implementation and the exact pair passes the same mocked and staging smoke tests. The preserved real `dist` snapshot is not a fallback by itself.
 
-If activation/reboot verification fails and no independently verified compatible pair exists, keep actuation inhibited, stop only `taptrack-cabinet.service` and `taptrack-nfc.service`, preserve DB/journal and candidate files, and leave the system unavailable for operator diagnosis. Do not switch to `4bec237...`, delete data, or alter Nginx/security settings. If a verified pair exists, stop both TapTrack services, atomically switch both references, verify checksums, and start NFC then Cabinet. Never stop or signal the unrelated Nginx master.
+If activation/reboot verification fails and no independently verified compatible pair exists, keep the physical motor power disconnected, keep actuation inhibited, and run `sudo systemctl mask --now taptrack-cabinet.service taptrack-nfc.service`. The persistent masks survive reboot and prevent automatic service restart. Preserve DB/journal and candidate files, and leave the system unavailable for operator diagnosis. Do not unmask, switch to `4bec237...`, delete data, or alter Nginx/security settings. If a verified pair exists, it still requires separate approval; while the motor remains isolated, stop and mask both services, atomically switch both references, verify checksums, then unmask and start NFC followed by Cabinet. Never stop or signal the unrelated Nginx master.
 
 ## Permanent Repository-to-Pi Rule
 
