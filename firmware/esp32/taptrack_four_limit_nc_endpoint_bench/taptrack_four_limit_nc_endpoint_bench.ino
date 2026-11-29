@@ -36,14 +36,19 @@
 
 static const uint8_t PROTOCOL_VERSION = 2;
 static const size_t MAX_FRAME_BYTES = 96;
-static const uint32_t TEST_STEPS = 200;  // Last user-shared file had 200; keep your actual bench setting.
-static const uint32_t PULSE_HALF_PERIOD_US = 1000;
+static const uint32_t CONSERVATIVE_HALF_PERIOD_US = 1000;
+static const uint32_t MEDIUM_HALF_PERIOD_US = 750;
+static const uint32_t FAST_HALF_PERIOD_US = 500;
+static const uint32_t RAMP_PULSES = 200;
+static const uint32_t DIR_SETUP_US = 5;
 static const uint32_t PARTIAL_FRAME_TIMEOUT_MS = 250;
 static const uint32_t POST_MOTION_DRAIN_MS = 100;
 static const uint32_t ENDPOINT_STABLE_MS = 20;
 static const uint32_t ENDPOINT_QUALIFY_TIMEOUT_MS = 300;
 static const uint32_t ENDPOINT_RELEASE_STABLE_MS = 20;
-static const uint32_t MAX_MOTION_DURATION_MS = 1500;
+static const uint32_t MAX_MOTION_DURATION_MS = 10000;
+static const uint32_t MAX_TRAVEL_STEPS = 10000;
+static const uint32_t COMMUNICATION_WATCHDOG_MS = 750;
 
 // NC switch to GND, pinMode(INPUT_PULLUP):
 // LOW  = contact is closed (normal), HIGH = pressed or broken/open circuit.
@@ -120,11 +125,14 @@ uint8_t activeStepPin = STEP1;
 uint8_t activeDirectionPin = DIR1;
 char activeCommand = 0;
 uint32_t activeTransactionId = 0;
-uint32_t stepsRemaining = 0;
+uint32_t pulsesIssued = 0;
 uint32_t nextStepAtUs = 0;
 uint32_t motionStartedAtMs = 0;
 uint32_t lastMotionInputMs = 0;
+uint32_t lastHostActivityMs = 0;
 bool stepIsHigh = false;
+uint32_t selectedHalfPeriodUs = CONSERVATIVE_HALF_PERIOD_US;
+const char *selectedProfile = "conservative";
 
 uint8_t inputMaskAtStart = 0;
 char endpointStopCommand[2] = {0, 0};
@@ -216,7 +224,7 @@ void rejectCommand(uint32_t transactionId, char command, const char *reason) {
 void haltMotion(const char *status, const char *reason) {
   digitalWrite(activeStepPin, LOW);
   stepIsHigh = false;
-  stepsRemaining = 0;
+  pulsesIssued = 0;
   motionFinalStatus = status;
   motionFinalReason = reason;
   if (motorState == MotorState::MOVING) {
@@ -229,7 +237,7 @@ void latchUnexpectedLimit() {
   limitAbortLatched = true;
   digitalWrite(activeStepPin, LOW);
   stepIsHigh = false;
-  stepsRemaining = 0;
+  pulsesIssued = 0;
   if (motorState != MotorState::IDLE) {
     const bool beginDrain = motorState != MotorState::DRAINING ||
                             motionFinalReason == nullptr ||
@@ -241,15 +249,30 @@ void latchUnexpectedLimit() {
   }
 }
 
-void latchMotionTimeout() {
+void latchMotionFault(const char *reason) {
   limitAbortLatched = true;
   digitalWrite(activeStepPin, LOW);
   stepIsHigh = false;
-  stepsRemaining = 0;
+  pulsesIssued = 0;
   motionFinalStatus = "ABORTED";
-  motionFinalReason = "MOTION_TIMEOUT";
+  motionFinalReason = reason;
   motorState = MotorState::DRAINING;
   lastMotionInputMs = millis();
+}
+
+uint32_t currentHalfPeriodUs() {
+  const uint32_t target = selectedHalfPeriodUs;
+  if (pulsesIssued < RAMP_PULSES) {
+    const uint32_t remainingRamp = RAMP_PULSES - pulsesIssued;
+    return target + ((CONSERVATIVE_HALF_PERIOD_US - target) * remainingRamp) / RAMP_PULSES;
+  }
+  if (pulsesIssued >= MAX_TRAVEL_STEPS - RAMP_PULSES) {
+    const uint32_t remainingBeforeLimit = MAX_TRAVEL_STEPS - pulsesIssued;
+    if (remainingBeforeLimit < RAMP_PULSES) {
+      return target + ((CONSERVATIVE_HALF_PERIOD_US - target) * remainingBeforeLimit) / RAMP_PULSES;
+    }
+  }
+  return target;
 }
 
 bool unexpectedNewInput(uint8_t mask) {
@@ -274,7 +297,7 @@ void serviceSafetyInputs() {
                               strcmp(motionFinalReason, "STOP_LATCHED") != 0;
       digitalWrite(activeStepPin, LOW);
       stepIsHigh = false;
-      stepsRemaining = 0;
+      pulsesIssued = 0;
       motionFinalStatus = "ABORTED";
       motionFinalReason = "STOP_LATCHED";
       motorState = MotorState::DRAINING;
@@ -308,7 +331,16 @@ void serviceSafetyInputs() {
   }
   if (motorState == MotorState::MOVING &&
       static_cast<uint32_t>(now - motionStartedAtMs) >= MAX_MOTION_DURATION_MS) {
-    latchMotionTimeout();
+    latchMotionFault("MOTION_TIMEOUT");
+    return;
+  }
+  if (motorState == MotorState::MOVING && pulsesIssued >= MAX_TRAVEL_STEPS) {
+    latchMotionFault("TRAVEL_LIMIT_REACHED");
+    return;
+  }
+  if ((motorState == MotorState::MOVING || motorState == MotorState::QUALIFYING_ENDPOINT) &&
+      static_cast<uint32_t>(now - lastHostActivityMs) >= COMMUNICATION_WATCHDOG_MS) {
+    latchMotionFault("COMMUNICATION_LOST");
     return;
   }
   if (unexpectedNewInput(mask)) {
@@ -323,7 +355,7 @@ void serviceSafetyInputs() {
       // only decides whether this bench endpoint is stable enough to report.
       digitalWrite(activeStepPin, LOW);
       stepIsHigh = false;
-      stepsRemaining = 0;
+      pulsesIssued = 0;
       motorState = MotorState::QUALIFYING_ENDPOINT;
       endpointCandidateStartedMs = now;
       endpointRawOpenSinceMs = now;
@@ -396,8 +428,9 @@ void beginMovement(uint32_t transactionId, char command) {
   endpointCandidateStartedMs = 0;
   endpointRawOpenSinceMs = 0;
   endpointRawWasOpen = false;
-  stepsRemaining = TEST_STEPS;
+  pulsesIssued = 0;
   stepIsHigh = false;
+  lastHostActivityMs = millis();
   motionFinalStatus = "DONE";
   motionFinalReason = nullptr;
 
@@ -408,6 +441,7 @@ void beginMovement(uint32_t transactionId, char command) {
     case '4': activeStepPin = STEP2; activeDirectionPin = DIR2; digitalWrite(DIR2, LOW); break;
     default: return;
   }
+  delayMicroseconds(DIR_SETUP_US);
   endpointStopCommand[stationIndex] = 0;
   endpointReleasedSinceMs[stationIndex] = 0;
 
@@ -544,6 +578,61 @@ void processCommand(char *fields[], size_t count, bool startedBusy) {
   beginMovement(transactionId, command);
 }
 
+void processPing(char *fields[], size_t count) {
+  if (!handshakeComplete) {
+    sendError("HELLO_REQUIRED");
+    return;
+  }
+  if (count != 3 || strcmp(fields[0], "PING") != 0 || strcmp(fields[1], "2") != 0 ||
+      !isLowerHex(fields[2], 16)) {
+    sendError("BAD_FRAME");
+    return;
+  }
+  lastHostActivityMs = millis();
+  Serial.print("PONG,2,");
+  Serial.print(sessionId);
+  Serial.print(',');
+  Serial.print(fields[2]);
+  Serial.write('\n');
+}
+
+void processSpeed(char *fields[], size_t count) {
+  if (!handshakeComplete) {
+    sendError("HELLO_REQUIRED");
+    return;
+  }
+  if (count != 4 || strcmp(fields[0], "SPEED") != 0 || strcmp(fields[1], "2") != 0) {
+    sendError("BAD_FRAME");
+    return;
+  }
+  if (strcmp(fields[2], sessionId) != 0) {
+    sendError("STALE_SESSION");
+    return;
+  }
+  if (motorState != MotorState::IDLE) {
+    sendError("BUSY");
+    return;
+  }
+  if (strcmp(fields[3], "conservative") == 0) {
+    selectedHalfPeriodUs = CONSERVATIVE_HALF_PERIOD_US;
+    selectedProfile = "conservative";
+  } else if (strcmp(fields[3], "medium") == 0) {
+    selectedHalfPeriodUs = MEDIUM_HALF_PERIOD_US;
+    selectedProfile = "medium";
+  } else if (strcmp(fields[3], "fast") == 0) {
+    selectedHalfPeriodUs = FAST_HALF_PERIOD_US;
+    selectedProfile = "fast";
+  } else {
+    sendError("BAD_PROFILE");
+    return;
+  }
+  Serial.print("SPEED_ACK,2,");
+  Serial.print(sessionId);
+  Serial.print(',');
+  Serial.print(selectedProfile);
+  Serial.write('\n');
+}
+
 void processFrame(bool startedBusy) {
   frameBuffer[frameLength] = '\0';
   char *fields[6] = {nullptr};
@@ -556,6 +645,10 @@ void processFrame(bool startedBusy) {
     processHello(fields, count);
   } else if (strcmp(fields[0], "STATUS") == 0) {
     processStatus(fields, count);
+  } else if (strcmp(fields[0], "PING") == 0) {
+    processPing(fields, count);
+  } else if (strcmp(fields[0], "SPEED") == 0) {
+    processSpeed(fields, count);
   } else if (strcmp(fields[0], "CMD") == 0) {
     processCommand(fields, count, startedBusy);
   } else {
@@ -579,6 +672,7 @@ void serviceSerialInput() {
     const char value = static_cast<char>(incoming);
     lastFrameByteMs = millis();
     lastMotionInputMs = lastFrameByteMs;
+    lastHostActivityMs = lastFrameByteMs;
 
     if (frameLength == 0 && !discardingFrame) {
       frameStartedBusy = motorState != MotorState::IDLE;
@@ -629,18 +723,14 @@ void serviceMotor() {
     if (!stepIsHigh) {
       digitalWrite(activeStepPin, HIGH);
       stepIsHigh = true;
-      nextStepAtUs = now + PULSE_HALF_PERIOD_US;
+      nextStepAtUs = now + currentHalfPeriodUs();
       return;
     }
 
     digitalWrite(activeStepPin, LOW);
     stepIsHigh = false;
-    nextStepAtUs = now + PULSE_HALF_PERIOD_US;
-    if (--stepsRemaining == 0) {
-      digitalWrite(activeStepPin, LOW);
-      motorState = MotorState::DRAINING;
-      lastMotionInputMs = millis();
-    }
+    ++pulsesIssued;
+    nextStepAtUs = now + currentHalfPeriodUs();
     return;
   }
 
@@ -684,6 +774,7 @@ void setup() {
   resetFrame();
   lastFrameByteMs = millis();
   lastMotionInputMs = millis();
+  lastHostActivityMs = millis();
 }
 
 void loop() {

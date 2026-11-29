@@ -188,7 +188,8 @@ class SerialMotorControllerTests(unittest.TestCase):
                 self.assertEqual(result.session_id, SESSION)
                 self.assertEqual(result.transaction_id, 1)
                 self.assertEqual(serial_port.writes[0].split(b',')[0], b'HELLO')
-                self.assertEqual(serial_port.writes[-1], f'CMD,2,{SESSION},1,{command}\n'.encode())
+                last_command = next((line for line in reversed(serial_port.writes) if line.startswith(b'CMD,')), None)
+                self.assertEqual(last_command, f'CMD,2,{SESSION},1,{command}\n'.encode())
                 self.assertEqual([line.split(',')[4] for line in result.responses], ['ACCEPTED', 'BUSY', 'DONE'])
 
     def four_limit_controller(self, serial_port):
@@ -216,7 +217,8 @@ class SerialMotorControllerTests(unittest.TestCase):
                 result = controller.command(station, action)
                 self.assertEqual(result.outcome, MotorOutcome.COMPLETED)
                 self.assertEqual(result.transaction_id, transaction_id)
-                self.assertEqual(serial_port.writes[-1],
+                last_command = next((line for line in reversed(serial_port.writes) if line.startswith(b'CMD,')), None)
+                self.assertEqual(last_command,
                                  f'CMD,2,{SESSION},{transaction_id},{command}\n'.encode('ascii'))
 
     def test_bidirectional_capability_profile_accepts_close(self):
@@ -230,7 +232,8 @@ class SerialMotorControllerTests(unittest.TestCase):
         self.assertEqual(controller.status_snapshot()['bench_mode'], 'bidirectional')
         self.assertTrue(controller.status_snapshot()['close_available'])
         self.assertEqual(result.outcome, MotorOutcome.COMPLETED)
-        self.assertEqual(serial_port.writes[-1], f'CMD,2,{SESSION},1,4\n'.encode('ascii'))
+        last_command = next((line for line in reversed(serial_port.writes) if line.startswith(b'CMD,')), None)
+        self.assertEqual(last_command, f'CMD,2,{SESSION},1,4\n'.encode('ascii'))
 
     def test_each_four_limit_input_inhibits_only_motion_toward_that_target(self):
         cases = (
@@ -323,6 +326,32 @@ class SerialMotorControllerTests(unittest.TestCase):
         self.assertEqual(retry.outcome, MotorOutcome.UNCERTAIN)
         self.assertFalse(retry.command_transmitted)
         self.assertEqual(serial_port.writes, writes_before_retry)
+
+    def test_communication_and_travel_abort_reasons_are_uncertain_and_persisted(self):
+        cases = (
+            ('COMMUNICATION_LOST', 'COMMUNICATION_LOST', 'aborted_communication_lost'),
+            ('TRAVEL_LIMIT_REACHED', 'MOTOR_TRAVEL_LIMIT', 'aborted_travel_limit_reached'),
+        )
+        for reason, fault_code, outcome_name in cases:
+            with self.subTest(reason=reason):
+                serial_port = FakeSerial(bench_mode='four_limits', command_responses=(
+                    response(SESSION, 1, 'ACCEPTED', '1'),
+                    response(SESSION, 1, 'BUSY', '1'),
+                    response(SESSION, 1, 'ABORTED', '1', reason),
+                ))
+                controller = self.four_limit_controller(serial_port)
+                self.arm_for_bench_test(controller)
+
+                result = controller.command('Station 1', 'OPEN')
+                snapshot = controller.status_snapshot()
+
+                self.assertEqual(result.outcome, MotorOutcome.UNCERTAIN)
+                self.assertTrue(result.command_transmitted)
+                self.assertFalse(controller.armed)
+                self.assertEqual(snapshot['fault_code'], fault_code)
+                self.assertEqual(
+                    snapshot['persistent_state']['pending_movement']['outcome'], outcome_name,
+                )
 
     def test_endpoint_reverse_required_is_terminal_and_not_retried(self):
         serial_port = FakeSerial(bench_mode='four_limits', command_responses=(

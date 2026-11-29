@@ -932,9 +932,27 @@ class SerialMotorController:
         deadline = time.monotonic() + self.response_timeout
         expected_index = 0
 
+        heartbeat_sent_at = 0.0
         while expected_index < len(expected_statuses):
-            raw = self._read_frame(serial_port, deadline)
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Timed out waiting for ESP32 response.')
+            now = time.monotonic()
+            if expected_index >= 1 and now - heartbeat_sent_at >= 0.250:
+                nonce = secrets.token_hex(8)
+                try:
+                    self._write_frame(serial_port, f'PING,2,{nonce}\n'.encode('ascii'), deadline=deadline)
+                    heartbeat_sent_at = now
+                except TimeoutError:
+                    raise
+            try:
+                raw = self._read_frame(serial_port, min(deadline, time.monotonic() + 0.250))
+            except TimeoutError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Timed out waiting for ESP32 response.')
+                continue
             fields = self._decode_fields(raw)
+            if len(fields) >= 2 and fields[:2] == ['PONG', '2']:
+                continue
             if fields[:2] == ['ERR', '2']:
                 raise _ProtocolError('ESP32 reported a protocol error during a command.')
             if len(fields) not in (6, 7) or fields[:2] != ['RSP', '2']:
@@ -964,16 +982,23 @@ class SerialMotorController:
 
             if status == 'ABORTED':
                 if expected_index != 2 or len(fields) != 7 or fields[6] not in (
-                    'STOP_LATCHED', 'LIMIT_INPUT_OPEN', 'TARGET_LIMIT_OPEN', 'MOTION_TIMEOUT'
+                    'STOP_LATCHED', 'LIMIT_INPUT_OPEN', 'TARGET_LIMIT_OPEN', 'MOTION_TIMEOUT',
+                    'COMMUNICATION_LOST', 'TRAVEL_LIMIT_REACHED'
                 ):
                     raise _ProtocolError('Malformed or out-of-order safety abort.')
                 responses.append(raw.decode('ascii').rstrip('\n'))
-                if fields[6] == 'MOTION_TIMEOUT':
+                if fields[6] in ('MOTION_TIMEOUT', 'COMMUNICATION_LOST', 'TRAVEL_LIMIT_REACHED'):
+                    fault_details = {
+                        'MOTION_TIMEOUT': ('MOTOR_MOVEMENT_TIMEOUT', 'ESP32 movement timed out'),
+                        'COMMUNICATION_LOST': ('COMMUNICATION_LOST', 'ESP32 communication watchdog expired'),
+                        'TRAVEL_LIMIT_REACHED': ('MOTOR_TRAVEL_LIMIT', 'ESP32 maximum travel bound reached'),
+                    }
+                    fault_code, summary = fault_details[fields[6]]
                     reason = (
-                        'ESP32 movement timed out; physical position is unknown and '
+                        f'{summary}; physical position is unknown and '
                         'operator safety recovery is required.'
                     )
-                    self._latch(reason, fault_code='MOTOR_MOVEMENT_TIMEOUT')
+                    self._latch(reason, fault_code=fault_code)
                     positions = dict(self._state.get('station_positions') or {})
                     positions[station or 'unknown station'] = {
                         'status': 'unknown',
@@ -989,7 +1014,7 @@ class SerialMotorController:
                             'action': self._action_for_command(command),
                             'transaction_id': transaction_id,
                             'esp32_session': session_id,
-                            'outcome': 'aborted_motion_timeout',
+                            'outcome': f'aborted_{fields[6].lower()}',
                         },
                     )
                     if not persisted:

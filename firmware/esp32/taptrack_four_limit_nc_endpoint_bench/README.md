@@ -47,7 +47,11 @@ A stable target stop is `RSP,2,<session>,<transaction>,ABORTED,<command>,TARGET_
 
 Unexpected limit and timeout aborts use the RC3-compatible `LIMIT_INPUT_OPEN` and `MOTION_TIMEOUT` reasons respectively and remain latched. Firmware accepts no replayed transaction. After a target stop, only a deliberate opposite-direction command for that same station may be accepted, and only after the endpoint input has been released stably for 20 ms. A held switch, same-direction command, invalid command, stale session, or duplicate transaction sends no pulses.
 
-The fixed 200-pulse ceiling at a 1 ms half-period bounds a normal command to about 400 ms of STEP pulse train. A separate 1.5 s wall-clock ceiling aborts a stalled motion. Neither bound verifies physical position. Serial loss or interrupted transactions remain uncertain; never retry or replay them automatically.
+Movement is endpoint-seeking rather than fixed-pulse: it continues until the corresponding limit qualifies, a genuine safety fault occurs, 10 seconds elapse, or 10,000 complete STEP pulses are issued. Neither bound proves physical cabinet position.
+
+Speed profiles are deliberately selected by `SPEED,2,<session>,conservative|medium|fast`. Conservative is 1000 us half-period (500 Hz), medium is 750 us (approximately 667 Hz), and fast is 500 us (1000 Hz). Commands accelerate over 200 pulses and decelerate toward a travel-bound stop over the final 200 pulses; a limit, E-stop, timeout, or watchdog stops STEP immediately without waiting for deceleration.
+
+The firmware requires a host activity frame every 750 ms while movement or endpoint qualification is active. The Python controller sends `PING,2,<nonce>` and ignores `PONG,2,<session>,<nonce>`. Raw serial commissioning can use `tools/taptrack_motor_bench_console.py`, which sends the required heartbeat automatically. Serial loss, timeout, or travel-bound arrival is latched as uncertain and never replays a command.
 
 ## Compile and Simulate
 
@@ -67,7 +71,7 @@ Run the policy simulator, which uses no serial port, Cabinet, NFC, backend, data
 python -B firmware\esp32\taptrack_four_limit_nc_endpoint_bench\test_bench_policy.py
 ```
 
-It covers the four command mappings and target stops, repeated cycles for both stations, target-held rejection, bounce qualification, unexpected and contradictory inputs, emergency stop, timeout, pulse bounds, session/transaction rejection, lost response/no replay, restart/no automatic motion, and unknown physical position. This is a deterministic policy model, not execution of the compiled ESP32 binary. Neither compile nor simulation is a physical hardware test.
+It covers the four command mappings and target stops, repeated cycles for both stations, target-held rejection, bounce qualification, unexpected and contradictory inputs, emergency stop, timeout, travel bounds, communication loss, speed profiles, pulse timing, session/transaction rejection, lost response/no replay, restart/no automatic motion, and unknown physical position. This is a deterministic policy model, not execution of the compiled ESP32 binary. Neither compile nor simulation is a physical hardware test.
 
 ## Controlled Unloaded Bench Procedure
 
@@ -77,11 +81,24 @@ This procedure is not a Cabinet UI test and must not create, complete, or modify
 2. Verify STEP/DIR wiring against the actual installed TB6600 harness. Confirm all four NC inputs on the GPIOs above with a meter while power is isolated. Do not proceed if ENA wiring, board revision, ground reference, switch contact, or E-stop isolation is uncertain.
 3. After the compile artifact is reviewed, flash only by an explicit human action with the selected board profile and a verified serial port. Do not use the older OPEN-only or proposed-GPIO sketch. Keep motor power isolated during flash.
 4. Open a raw serial console at 115200 baud with LF line endings. Send `HELLO,2,0123456789abcdef`; record the returned session from `READY,2,<session>,0123456789abcdef,0,IDLE`. Send `STATUS,2,0123456789abcdef` and verify `BENCH_NC_ENDPOINT`, all four NC inputs closed, and both safety latches clear.
-5. For each station, issue only one command at a time using strictly increasing transaction IDs. Frames are `CMD,2,<session>,1,1` (S1 OPEN), `CMD,2,<session>,2,2` (S1 CLOSE), `CMD,2,<session>,3,3` (S2 OPEN), and `CMD,2,<session>,4,4` (S2 CLOSE). First verify protocol and E-stop with motor power isolated. For powered unloaded checks, energize only under direct supervision with the physical cutoff available.
+5. For each station, issue only one command at a time using strictly increasing transaction IDs. The heartbeat utility below can run the sequence without manual repeated `STATUS` or `PING` frames. Frames are `CMD,2,<session>,1,1` (S1 OPEN), `CMD,2,<session>,2,2` (S1 CLOSE), `CMD,2,<session>,3,3` (S2 OPEN), and `CMD,2,<session>,4,4` (S2 CLOSE). First verify protocol and E-stop with motor power isolated. For powered unloaded checks, energize only under direct supervision with the physical cutoff available.
 6. During each movement, manually activate only its corresponding target switch. STEP must go LOW immediately. Hold the switch through the stable-input qualification and terminal reply. Expect `ABORTED,...,TARGET_LIMIT_OPEN`, then verify the matching status transaction, IDLE, target input open, and both latches clear. Position remains unknown.
 7. Release the target switch. Verify no STEP edges occur automatically. A repeated same-direction request and a reverse request while the switch remains held must be rejected. After the input has been stably closed for at least 20 ms, issue a new explicit opposite-direction transaction and verify only that station moves.
 8. Test switch bounce, a newly opening opposite limit, contradictory same-station inputs, E-stop, timeout, serial disconnect, duplicate/stale transaction, and ESP32 reset with the motor power isolated or with supervised unloaded conditions appropriate to the test. Unexpected limits, timeout, E-stop, communication uncertainty, or persistence/recovery problems end the test: physically isolate power and use the explicit RC3 recovery procedure. Never replay a command.
-9. Repeat for Station 2. Record all terminal frames and status fields without recording member identities. Do not connect the shutter or claim Cabinet opening/closing success from detached motor pulses.
+9. Repeat for Station 2.
+
+## Local Raw-Serial Commissioning Utility
+
+Keep 24 V isolated until the unloaded procedure is approved. The utility opens the serial port, changes the four-limit profile explicitly, sends commands one at a time, and maintains the 250 ms PING heartbeat. It does not use NFC, Cabinet, Django, or the production database.
+
+```powershell
+python -B tools\taptrack_motor_bench_console.py --device COM7 --profile conservative --command 1 --transaction-start 1
+python -B tools\taptrack_motor_bench_console.py --device COM7 --profile conservative --command 2 --transaction-start 2
+python -B tools\taptrack_motor_bench_console.py --device COM7 --profile conservative --command 3 --transaction-start 3
+python -B tools\taptrack_motor_bench_console.py --device COM7 --profile conservative --command 4 --transaction-start 4
+```
+
+Use `--profile medium` or `--profile fast` only after a qualified supervised test and never rely on unloaded RPM for loaded-shutter suitability. Record all terminal frames and status fields without recording member identities. Do not connect the shutter or claim Cabinet opening/closing success from detached motor pulses.
 
 ## RC3 Pi Configuration Gate
 

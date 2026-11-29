@@ -26,12 +26,17 @@ STATION_INPUTS = {
 class BenchPolicyModel:
     """Small deterministic model of the candidate's documented policy."""
 
-    TEST_STEPS = 200
+    CONSERVATIVE_HALF_PERIOD_US = 1000
+    MEDIUM_HALF_PERIOD_US = 750
+    FAST_HALF_PERIOD_US = 500
+    RAMP_PULSES = 200
+    MAX_TRAVEL_STEPS = 10000
+    COMMUNICATION_WATCHDOG_MS = 750
     ENDPOINT_STABLE_MS = 20
     QUALIFY_TIMEOUT_MS = 300
     RELEASE_STABLE_MS = 20
     DRAIN_MS = 100
-    MAX_MOTION_MS = 1500
+    MAX_MOTION_MS = 10000
 
     def __init__(self):
         self.session = "0123456789abcdef"
@@ -50,6 +55,10 @@ class BenchPolicyModel:
         self.step_edges = 0
         self.pulses = 0
         self.next_edge_ms = 0
+        self.profile = "conservative"
+        self.selected_half_period_us = self.CONSERVATIVE_HALF_PERIOD_US
+        self.watchdog_enabled = True
+        self.last_host_activity_ms = 0
         self.motion_started_ms = None
         self.step_service_enabled = True
         self.target_open_since = None
@@ -113,6 +122,7 @@ class BenchPolicyModel:
         self.step_high = False
         self.final_reason = None
         self.next_edge_ms = self.time_ms
+        self.last_host_activity_ms = self.time_ms
         self.responses.extend(("ACCEPTED", "BUSY"))
         return "ACCEPTED"
 
@@ -150,6 +160,9 @@ class BenchPolicyModel:
 
         if self.state not in ("MOVING", "QUALIFYING"):
             return
+        if self.watchdog_enabled and self.time_ms - self.last_host_activity_ms >= self.COMMUNICATION_WATCHDOG_MS:
+            self._abort("COMMUNICATION_LOST", latched=True)
+            return
         if self._unexpected_new_input(target):
             if self.final_reason != "LIMIT_INPUT_OPEN":
                 self._abort("LIMIT_INPUT_OPEN", latched=True)
@@ -177,6 +190,33 @@ class BenchPolicyModel:
                 if self.time_ms - self.qualify_started >= self.QUALIFY_TIMEOUT_MS:
                     self._abort("LIMIT_INPUT_OPEN", latched=True)
 
+    def set_profile(self, profile):
+        if self.state != "IDLE":
+            return "BUSY"
+        periods = {
+            "conservative": self.CONSERVATIVE_HALF_PERIOD_US,
+            "medium": self.MEDIUM_HALF_PERIOD_US,
+            "fast": self.FAST_HALF_PERIOD_US,
+        }
+        if profile not in periods:
+            return "BAD_PROFILE"
+        self.profile = profile
+        self.selected_half_period_us = periods[profile]
+        return "SPEED_ACK"
+
+    def heartbeat(self):
+        self.last_host_activity_ms = self.time_ms
+
+    def _current_half_period_ms(self):
+        target_ms = self.selected_half_period_us / 1000.0
+        if self.pulses < self.RAMP_PULSES:
+            remaining = self.RAMP_PULSES - self.pulses
+            return target_ms + ((self.CONSERVATIVE_HALF_PERIOD_US / 1000.0) - target_ms) * remaining / self.RAMP_PULSES
+        remaining = self.MAX_TRAVEL_STEPS - self.pulses
+        if remaining < self.RAMP_PULSES:
+            return target_ms + ((self.CONSERVATIVE_HALF_PERIOD_US / 1000.0) - target_ms) * remaining / self.RAMP_PULSES
+        return target_ms
+
     def tick(self, milliseconds=1):
         for _ in range(milliseconds):
             self.time_ms += 1
@@ -188,17 +228,20 @@ class BenchPolicyModel:
                 self.state = "DRAINING"
                 self.final_reason = "MOTION_TIMEOUT"
                 self.drain_started = self.time_ms
+            if self.state == "MOVING" and self.pulses >= self.MAX_TRAVEL_STEPS:
+                self.limit_abort_latched = True
+                self.step_high = False
+                self.state = "DRAINING"
+                self.final_reason = "TRAVEL_LIMIT_REACHED"
+                self.drain_started = self.time_ms
             if (self.state == "MOVING" and self.step_service_enabled
                     and self.time_ms >= self.next_edge_ms):
+                half_period_ms = max(1, int(self._current_half_period_ms()))
                 self.step_high = not self.step_high
                 self.step_edges += 1
-                self.next_edge_ms = self.time_ms + 1
+                self.next_edge_ms = self.time_ms + half_period_ms
                 if not self.step_high:
                     self.pulses += 1
-                    if self.pulses >= self.TEST_STEPS:
-                        self.final_reason = "DONE"
-                        self.state = "DRAINING"
-                        self.drain_started = self.time_ms
             if self.state == "DRAINING" and self.time_ms - self.drain_started >= self.DRAIN_MS:
                 self.state = "IDLE"
                 self.responses.append(self.final_reason)
@@ -407,15 +450,44 @@ class FourLimitPolicySimulationTests(unittest.TestCase):
         self.firmware.tick(self.firmware.DRAIN_MS)
         self.assertEqual(self.firmware.command(self.firmware.session, 2, "2"), "STOP_LATCHED")
 
-    def test_pulse_count_bounds_movement(self):
+    def test_movement_continues_beyond_old_200_step_limit(self):
         self.assertEqual(self.firmware.command(self.firmware.session, 1, "1"), "ACCEPTED")
         self.firmware.tick(1000)
-        self.assertEqual(self.firmware.pulses, self.firmware.TEST_STEPS)
-        self.assertEqual(self.firmware.responses[-1], "DONE")
+        self.assertGreater(self.firmware.pulses, 200)
+        self.assertNotIn("DONE", self.firmware.responses)
+
+    def test_three_speed_profiles_are_deliberately_selectable(self):
+        for profile, period in (
+            ("conservative", 1000),
+            ("medium", 750),
+            ("fast", 500),
+        ):
+            with self.subTest(profile=profile):
+                model = BenchPolicyModel()
+                self.assertEqual(model.set_profile(profile), "SPEED_ACK")
+                self.assertEqual(model.selected_half_period_us, period)
+
+    def test_max_travel_bound_stops_without_done(self):
+        self.assertEqual(self.firmware.command(self.firmware.session, 1, "1"), "ACCEPTED")
+        self.firmware.watchdog_enabled = False
+        self.firmware.pulses = self.firmware.MAX_TRAVEL_STEPS
+        self.firmware.tick(1)
+        self.firmware.tick(self.firmware.DRAIN_MS)
+        self.assertEqual(self.firmware.responses[-1], "TRAVEL_LIMIT_REACHED")
+        self.assertTrue(self.firmware.limit_abort_latched)
+        self.assertNotIn("DONE", self.firmware.responses)
+
+    def test_communication_watchdog_stops_movement(self):
+        self.assertEqual(self.firmware.command(self.firmware.session, 1, "1"), "ACCEPTED")
+        self.firmware.watchdog_enabled = True
+        self.firmware.tick(self.firmware.COMMUNICATION_WATCHDOG_MS + 1)
+        self.assertTrue(self.firmware.limit_abort_latched)
+        self.assertEqual(self.firmware.final_reason, "COMMUNICATION_LOST")
 
     def test_motion_timeout_stops_and_latches_without_completion(self):
         self.assertEqual(self.firmware.command(self.firmware.session, 1, "1"), "ACCEPTED")
         self.firmware.step_service_enabled = False
+        self.firmware.watchdog_enabled = False
         self.firmware.tick(self.firmware.MAX_MOTION_MS + self.firmware.DRAIN_MS)
         self.assertTrue(self.firmware.limit_abort_latched)
         self.assertEqual(self.firmware.responses[-1], "MOTION_TIMEOUT")
@@ -425,7 +497,7 @@ class FourLimitPolicySimulationTests(unittest.TestCase):
         self.assertEqual(self.firmware.command(self.firmware.session, 1, "1"), "ACCEPTED")
         self.firmware.tick(1000)
         self.assertEqual(self.firmware.command(self.firmware.session, 1, "1"), "DUPLICATE_TRANSACTION")
-        self.assertEqual(self.firmware.pulses, self.firmware.TEST_STEPS)
+        self.assertGreater(self.firmware.pulses, 200)
 
     def test_restart_changes_session_and_starts_without_motion(self):
         self.start("1")
