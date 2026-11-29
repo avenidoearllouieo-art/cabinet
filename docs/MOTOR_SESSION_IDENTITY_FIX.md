@@ -155,11 +155,13 @@ authorizes the client issuing a workflow command. The bridge keeps the existing
 Django device key server-side. Without the proxy credential, the bridge refuses
 workflow writes and still serves NFC scans and workflow reads.
 
-The recorded LAN endpoint is `192.168.1.45:5177`. Keep that address and port
-and use HTTPS with a certificate trusted by the kiosk and authorized LAN
-clients. Use either an IP subject alternative name or a trusted LAN hostname
-that resolves to the same IP. Keep the bridge on `127.0.0.1:5001` and the
-Cabinet assets on the existing active document root. The recorded paths are
+The commissioned external HTTPS origin is `https://192.168.1.45:5177/`; its
+trusted certificate has only the IP SAN `192.168.1.45`. Preserve this origin,
+certificate, Nginx configuration, and LAN Basic Auth. Verified loopback HTTPS
+returns HTTP 200 without Basic Auth; do not require a 401 challenge or change
+loopback authentication for the NFC/motor reliability release. Keep the bridge
+on `127.0.0.1:5001` and the Cabinet assets on the existing active document
+root. The recorded paths are
 `/home/taptrack/tap-track-clean/cabinet/dist` and
 `/home/taptrack/tap-track/pi_service/nfc_events.sqlite3`. Confirm the active
 paths and systemd drop-ins before cutover and preserve the existing SQLite
@@ -189,14 +191,13 @@ journal, stable serial device, backend URLs, and other authorized origins.
    master needs access to its config and TLS key, and the worker needs read
    access to the password file. Preserve the separate existing device-key
    include and its startup ordering.
-4. Update the effective Chromium kiosk launch URL and its systemd readiness
-   check together. The checked-in unit and desktop launcher still point to
-   plain HTTP on port 5177. Use a trusted HTTPS origin and a non-mutating exact
-   health endpoint with no proxy headers, or an authenticated HTTPS probe.
-   A single listener on the existing address and port cannot serve both the
-   old plaintext endpoint and the new TLS endpoint using this configuration.
-   Verify automatic kiosk startup, LAN access, and the unchanged full-screen
-   layout after a reboot before declaring ingress ready.
+4. Preserve the existing kiosk configuration during the NFC/motor reliability
+   release. The active kiosk starts from `/home/taptrack/.config/labwc/autostart`
+   and uses the existing HTTPS IP origin and certificate. Do not install a new
+   kiosk systemd service, change the URL, alter loopback/LAN authentication, or
+   change Nginx as part of this release. Any DNS-based network-independent kiosk
+   redesign is a separate future project requiring certificate, authentication,
+   graphical-session, and network-independence verification.
 5. With driver power isolated and actuation disabled, run the isolated proxy
    test and verify the effective Pi routing, certificates, reboot startup and
    access controls. Check normal scans and workflows and reject forged,
