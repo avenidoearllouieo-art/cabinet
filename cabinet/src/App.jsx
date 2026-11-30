@@ -174,8 +174,23 @@ export default function App() {
     && serviceStatus.motor.actuation_enabled === true
     && serviceStatus.motor.serial_connection === 'connected'
     && serviceStatus.motor.safety_recovery_required !== true
+    && serviceStatus.motor.stop_latched !== true
+    && serviceStatus.motor.limit_abort_latched !== true
   const blockedStations = serviceStatus?.motor?.blocked_stations || {}
-  const isStationMotorReady = (station) => motorReady && !blockedStations[station]
+  const stationMovementRestriction = (station, action) => {
+    const motor = serviceStatus?.motor
+    if (blockedStations[station]) return blockedStations[station].reason || 'Station limit fault requires supervised inspection.'
+    const direction = action?.toUpperCase()
+    if (direction === 'CLOSE' && motor?.close_available === false) return 'Closing is unavailable in this motor mode.'
+    if (motor?.bench_mode !== 'four_limits') return ''
+    const endpoint = motor.endpoint_stops?.[station]
+    const open = motor.open_inputs?.[station]
+    const close = motor.close_inputs?.[station]
+    if (open !== false || close !== false) return 'Release and inspect both station limit inputs before movement.'
+    if (endpoint === direction) return `Reported ${endpoint} endpoint stopped; select the opposite direction.`
+    return ''
+  }
+  const isStationMotorReady = (station, action) => motorReady && !stationMovementRestriction(station, action)
   const motorReadinessMessage = !serviceStatus
     ? 'Initializing hardware'
     : serviceStatus.mode === 'unavailable'
@@ -805,8 +820,8 @@ export default function App() {
   }
 
   function resumeOpeningSession(session) {
-    if (!isStationMotorReady(session.station)) {
-      setErrorMessage(blockedStations[session.station]?.reason || motorReadinessMessage)
+    if (!isStationMotorReady(session.station, 'OPEN')) {
+      setErrorMessage(stationMovementRestriction(session.station, 'OPEN') || motorReadinessMessage)
       return
     }
     const scannedStudents = session.opened_by || []
@@ -829,7 +844,7 @@ export default function App() {
   }
 
   async function runMotorCommission(station, action) {
-    if (commissioningBusy) return
+    if (commissioningBusy || !isStationMotorReady(station, action)) return
     setCommissioningBusy(true)
     setCommissioningMessage(`Sending ${station} ${action}...`)
     try {
@@ -848,8 +863,8 @@ export default function App() {
   }
 
   async function handleStationSelect(station) {
-    if (!isStationMotorReady(station)) {
-      setErrorMessage(blockedStations[station]?.reason || motorReadinessMessage)
+    if (!isStationMotorReady(station, 'OPEN')) {
+      setErrorMessage(stationMovementRestriction(station, 'OPEN') || motorReadinessMessage)
       return
     }
     const activeSession = sessions.find((session) => session.status === 'open' && session.station === station)
@@ -879,8 +894,8 @@ export default function App() {
   }
 
   async function selectSessionToClose(station) {
-    if (!isStationMotorReady(station)) {
-      setErrorMessage(blockedStations[station]?.reason || motorReadinessMessage)
+    if (!isStationMotorReady(station, 'CLOSE')) {
+      setErrorMessage(stationMovementRestriction(station, 'CLOSE') || motorReadinessMessage)
       return
     }
     const activeSession = sessions.find((session) => session.status === 'open' && session.station === station)
@@ -1000,9 +1015,9 @@ export default function App() {
 
   async function finalizeSession() {
     if (workflowRequestRef.current) return
-    if (!isStationMotorReady(selectedStation)) {
+    if (!isStationMotorReady(selectedStation, pendingAction)) {
       setErrorMessage(
-        blockedStations[selectedStation]?.reason
+        stationMovementRestriction(selectedStation, pendingAction)
           || serviceStatus?.motor?.recovery_reason
           || 'Cabinet motor is not ready. Check controller connection and safety recovery status.',
       )
@@ -1095,7 +1110,7 @@ export default function App() {
                   <button
                     key={`${station}-${action}`}
                     className="btn primary"
-                    disabled={commissioningBusy || !isStationMotorReady(station)}
+                    disabled={commissioningBusy || !isStationMotorReady(station, action)}
                     onClick={() => runMotorCommission(station, action)}
                   >
                     {station.toUpperCase()} {action}
@@ -1132,7 +1147,7 @@ export default function App() {
                       key={station}
                       label={stationLabel(station)}
                       state={session ? 'occupied' : 'available'}
-                      detail={session ? `${getParticipantCount(session)} participants in session` : isStationMotorReady(station) ? 'Ready for access' : 'Movement restricted'}
+                      detail={session ? `${getParticipantCount(session)} participants in session` : isStationMotorReady(station, 'OPEN') ? 'Ready for access' : 'Movement restricted'}
                     >
                       {session && <small>Session began {formatSessionTime(session.openedAt)}</small>}
                     </StationCard>
@@ -1420,16 +1435,17 @@ export default function App() {
                 const session = sessions.find((item) => item.status === 'open' && item.station === station)
                 const resuming = session?.workflow_state === 'opening'
                 const stationFault = blockedStations[station]
+                const restriction = stationMovementRestriction(station, 'OPEN')
                 return (
                   <StationCard
                     key={station}
                     label={stationLabel(station)}
-                    state={stationFault ? 'busy' : session ? resuming ? 'busy' : 'occupied' : 'available'}
-                    detail={stationFault?.reason || (resuming ? 'An opening session can be resumed.' : session ? 'An active session is using this station.' : 'Ready to begin a group session.')}
+                    state={restriction ? 'busy' : session ? resuming ? 'busy' : 'occupied' : 'available'}
+                    detail={restriction || (resuming ? 'An opening session can be resumed.' : session ? 'An active session is using this station.' : 'Ready to begin a group session.')}
                     onClick={() => handleStationSelect(station)}
-                    disabled={workflowBusy || !isStationMotorReady(station) || Boolean(session && !resuming)}
+                    disabled={workflowBusy || !isStationMotorReady(station, 'OPEN') || Boolean(session && !resuming)}
                   >
-                    <span className="station-card-action">{workflowBusy ? 'PLEASE WAIT…' : stationFault ? 'SAFETY RECOVERY REQUIRED' : resuming ? 'RESUME OPENING' : session ? 'IN USE' : 'SELECT STATION'}</span>
+                    <span className="station-card-action">{workflowBusy ? 'PLEASE WAIT…' : stationFault ? 'SAFETY RECOVERY REQUIRED' : restriction ? 'MOVEMENT RESTRICTED' : resuming ? 'RESUME OPENING' : session ? 'IN USE' : 'SELECT STATION'}</span>
                   </StationCard>
                 )
               })}
@@ -1453,12 +1469,14 @@ export default function App() {
                 const session = sessions.find((item) => item.status === 'open' && item.station === station)
                 const inProgress = session?.workflow_state === 'opening' || session?.workflow_state === 'closing'
                 const stationFault = blockedStations[station]
+                const action = session?.workflow_state === 'opening' ? 'OPEN' : 'CLOSE'
+                const restriction = stationMovementRestriction(station, action)
                 return (
                   <StationCard
                     key={station}
                     label={stationLabel(station)}
-                    state={stationFault ? 'busy' : !session ? 'available' : inProgress ? 'busy' : 'occupied'}
-                    detail={stationFault?.reason || (session
+                    state={restriction ? 'busy' : !session ? 'available' : inProgress ? 'busy' : 'occupied'}
+                    detail={restriction || (session
                       ? `${getParticipantCount(session)} participants · opened ${formatSessionTime(session.openedAt)}`
                       : 'No active session')}
                   >
@@ -1467,9 +1485,10 @@ export default function App() {
                       onClick={() => session?.workflow_state === 'opening'
                         ? resumeOpeningSession(session)
                         : session ? selectSessionToClose(station) : undefined}
-                      disabled={workflowBusy || !session || !isStationMotorReady(station)}
+                      disabled={workflowBusy || !session || !isStationMotorReady(station, action)}
                     >
                       {stationFault ? 'SAFETY RECOVERY REQUIRED'
+                        : restriction ? 'MOVEMENT RESTRICTED'
                         : !session ? 'NO ACTIVE SESSION'
                         : session.workflow_state === 'opening' ? workflowBusy ? 'PLEASE WAIT…' : 'RESUME OPENING'
                           : session.workflow_state === 'closing' ? workflowBusy ? 'PLEASE WAIT…' : 'CONTINUE CLOSING'
@@ -1627,7 +1646,7 @@ export default function App() {
               {pendingAction === 'open'
                 ? <button className="btn ghost" onClick={() => setView('participant-scan')}>BACK</button>
                 : <button className="btn ghost" onClick={() => setView('close-scan')}>BACK TO CARD TAPPING</button>}
-              <button className="btn primary" onClick={finalizeSession} disabled={workflowBusy || !isStationMotorReady(selectedStation)}>{workflowBusy ? pendingAction === 'open' ? 'OPENING…' : 'CLOSING…' : !isStationMotorReady(selectedStation) ? 'CABINET NOT READY' : pendingAction === 'open' ? 'OPEN CABINET' : `CLOSE ${stationLabel(selectedStation).toUpperCase()}`}</button>
+              <button className="btn primary" onClick={finalizeSession} disabled={workflowBusy || !isStationMotorReady(selectedStation, pendingAction)}>{workflowBusy ? pendingAction === 'open' ? 'OPENING…' : 'CLOSING…' : !isStationMotorReady(selectedStation, pendingAction) ? 'CABINET NOT READY' : pendingAction === 'open' ? 'OPEN CABINET' : `CLOSE ${stationLabel(selectedStation).toUpperCase()}`}</button>
             </div>
           </div>
         </Screen>

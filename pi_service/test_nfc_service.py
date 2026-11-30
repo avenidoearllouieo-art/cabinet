@@ -1413,6 +1413,7 @@ class NFCBridgeHTTPTests(unittest.TestCase):
             'physical_movement_verified': False,
             'fault_code': 'PHYSICAL_POSITION_UNKNOWN',
             'blocked_stations': {},
+            'endpoint_stops': {},
             'persistent_state': serial_controller.status_snapshot()['persistent_state'],
         })
         self.assertIsNone(serial_controller._serial)
