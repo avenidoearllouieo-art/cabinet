@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { getDjangoAccessLogEventId } from './services/accessLogPhoto'
 import { isSessionMember, recordClosingAttendance } from './services/cabinetAttendance'
 import { motorDispatchStatus } from './utils/motorDispatchStatus.js'
 import {
@@ -20,7 +19,6 @@ import {
 import {
   cancelEnrollmentRegistration,
   cancelPasswordRecovery,
-  captureAccessLogPhoto,
   fetchCabinetWorkflow,
   fetchNfcServiceStatus,
   fetchPasswordRecoveryBridgeStatus,
@@ -29,6 +27,7 @@ import {
   getEnrollmentStatus,
   fetchScanEvents,
   sendCabinetWorkflow,
+  sendMotorCommission,
   startPasswordRecovery,
 } from './services/nfc/scanResultBridge'
 import './App.css'
@@ -36,7 +35,6 @@ import './kiosk.css'
 import './touchscreen.css'
 import './kiosk-layout.css'
 
-const NFC_SCAN_CURSOR_KEY = 'taptrack_cabinet_nfc_scan_cursor'
 const SCAN_BRIDGE_POLL_INTERVAL_MS = 750
 const RECOVERY_STATUS_POLL_INTERVAL_MS = 2000
 const ENROLLMENT_STATUS_POLL_INTERVAL_MS = 2000
@@ -64,15 +62,6 @@ function formatSessionTime(date) {
 
 function getParticipantCount(session) {
   return session?.opened_by?.length || session?.openedByStudentIds?.length || session?.openedByUids?.length || 0
-}
-
-function loadNfcScanCursor() {
-  try {
-    const cursor = Number.parseInt(localStorage.getItem(NFC_SCAN_CURSOR_KEY) || '0', 10)
-    return Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : 0
-  } catch {
-    return 0
-  }
 }
 
 function normalizeServerSession(session) {
@@ -156,7 +145,8 @@ const SCREEN_TITLES = {
 }
 
 export default function App() {
-  const [view, setView] = useState('home')
+  const commissioningQuery = new URLSearchParams(window.location.search).get('commission') === '1'
+  const [view, setView] = useState(commissioningQuery ? 'motor-commission' : 'home')
   const [pendingAction, setPendingAction] = useState('open')
   const [selectedStation, setSelectedStation] = useState(null)
   const [participants, setParticipants] = useState([])
@@ -176,8 +166,37 @@ export default function App() {
   const [bridgeConnectionStatus, setBridgeConnectionStatus] = useState('connecting')
   const [workflowLoaded, setWorkflowLoaded] = useState(false)
   const [workflowBusy, setWorkflowBusy] = useState(false)
+  const [commissioningBusy, setCommissioningBusy] = useState(false)
+  const [commissioningMessage, setCommissioningMessage] = useState('Detached-motor commissioning only. No member session will be created.')
   const selectedSession = sessions.find((session) => session.status === 'open' && session.station === selectedStation) || null
   const [serviceStatus, setServiceStatus] = useState(null)
+  const motorReady = serviceStatus?.motor?.armed === true
+    && serviceStatus.motor.actuation_enabled === true
+    && serviceStatus.motor.serial_connection === 'connected'
+    && serviceStatus.motor.safety_recovery_required !== true
+  const blockedStations = serviceStatus?.motor?.blocked_stations || {}
+  const isStationMotorReady = (station) => motorReady && !blockedStations[station]
+  const motorReadinessMessage = !serviceStatus
+    ? 'Initializing hardware'
+    : serviceStatus.mode === 'unavailable'
+      ? 'Connecting to motor controller'
+    : serviceStatus.motor?.stop_latched
+      ? 'Emergency stop active'
+      : serviceStatus.motor?.fault_code === 'LIMIT_INPUT_ABORT'
+        ? `Unexpected limit switch activation: ${serviceStatus.motor.recovery_reason || 'manual safety recovery required'}`
+        : serviceStatus.motor?.safety_recovery_required && serviceStatus.motor?.fault_code === 'PHYSICAL_POSITION_UNKNOWN'
+          ? 'Physical position unknown'
+          : serviceStatus.motor?.safety_recovery_required
+            ? `Safety recovery required: ${serviceStatus.motor.recovery_reason || 'controller is disarmed'}`
+            : serviceStatus.motor?.serial_connection === 'connecting'
+              ? 'Connecting to motor controller'
+              : serviceStatus.motor?.serial_connection === 'disconnected'
+                ? 'Reconnecting to motor controller'
+                : motorReady
+                  ? 'Cabinet ready'
+                  : serviceStatus.motor?.actuation_enabled === false
+                    ? 'Motor actuation disabled'
+                    : 'Hardware status unavailable'
   const [recoveryQueue, setRecoveryQueue] = useState([])
   const [recoveryQueueLoading, setRecoveryQueueLoading] = useState(false)
   const [recoveryQueueError, setRecoveryQueueError] = useState('')
@@ -187,7 +206,8 @@ export default function App() {
   const [recoveryMessage, setRecoveryMessage] = useState('')
   const [recoveryError, setRecoveryError] = useState('')
   const [accessState, setAccessState] = useState({ status: 'idle', name: '', studentId: '', role: '', message: '', registrationUrl: '' })
-  const nfcScanCursorRef = useRef(loadNfcScanCursor())
+  const scanRecoveryPendingRef = useRef(false)
+  const scanBaselineEstablishedRef = useRef(false)
   const participantsByUidRef = useRef(new Map())
   const closingParticipantsRef = useRef([])
   const bridgePollingRef = useRef(false)
@@ -453,35 +473,39 @@ export default function App() {
     return () => window.clearTimeout(timeoutId)
   }, [view, recoveryPhase])
 
-  const requestScanPhotoCapture = useCallback((event) => {
-    const eventId = getDjangoAccessLogEventId(event)
-    if (!eventId) return
-    captureAccessLogPhoto(eventId).catch(() => {})
-  }, [])
-
   useEffect(() => {
     let cancelled = false
-    fetchCabinetWorkflow()
-      .then((data) => {
+    let retryTimer
+    let startupError
+
+    const loadStations = async () => {
+      try {
+        const data = await fetchCabinetWorkflow()
         if (cancelled) return
-        const stations = (data.stations || []).map((item) => item.name)
         setReaderContext({
           mode: data.mode,
           cabinetName: data.cabinet_name,
-          stations,
+          stations: (data.stations || []).map((item) => item.name),
         })
         const sessions = (data.stations || []).map((item) => normalizeServerSession(item.session)).filter(Boolean)
         setCabinetState({ sessions })
         setWorkflowLoaded(true)
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setBridgeConnectionStatus('unavailable')
-          setErrorMessage(error.message || 'NFC bridge unavailable. Check the NFC service connection.')
-          setWorkflowLoaded(true)
-        }
-      })
-    return () => { cancelled = true }
+        if (startupError) setErrorMessage((current) => current === startupError ? '' : current)
+      } catch (error) {
+        if (cancelled) return
+        startupError = error.message || 'NFC bridge unavailable. Check the NFC service connection.'
+        setBridgeConnectionStatus('unavailable')
+        setErrorMessage(startupError)
+        setWorkflowLoaded(true)
+        retryTimer = window.setTimeout(loadStations, SCAN_BRIDGE_POLL_INTERVAL_MS)
+      }
+    }
+
+    void loadStations()
+    return () => {
+      cancelled = true
+      window.clearTimeout(retryTimer)
+    }
   }, [])
 
   useEffect(() => {
@@ -489,12 +513,16 @@ export default function App() {
 
     let cancelled = false
     let pauseAfterDecision = false
+    let scanCursor = null
     const processScanEvent = (event) => {
       const eventId = Number(event?.event_id)
       if (!Number.isSafeInteger(eventId) || eventId < 1) {
         throw new Error('NFC bridge returned an invalid event ID.')
       }
-      if (eventId <= nfcScanCursorRef.current) return
+      if (scanCursor === null) {
+        throw new Error('NFC bridge did not establish a fresh scan cursor.')
+      }
+      if (eventId <= scanCursor) return
 
       const uid = String(event.uid || '').trim()
       if (!uid) throw new Error(`NFC event ${eventId} is missing its UID.`)
@@ -602,14 +630,8 @@ export default function App() {
         throw new Error(`NFC event ${eventId} has an unsupported status.`)
       }
 
-      requestScanPhotoCapture(event)
-
-      nfcScanCursorRef.current = eventId
-      try {
-        localStorage.setItem(NFC_SCAN_CURSOR_KEY, String(eventId))
-      } catch (error) {
-        console.warn('Unable to persist NFC scan cursor.', error)
-      }
+      scanCursor = eventId
+      scanRecoveryPendingRef.current = false
     }
 
     const pollScanBridge = async () => {
@@ -621,11 +643,14 @@ export default function App() {
       try {
         let hasMore = true
         while (hasMore && !cancelled) {
-          const previousCursor = nfcScanCursorRef.current
+          const previousCursor = scanCursor
           const batch = await fetchScanEvents(previousCursor, { signal: controller.signal })
           if (cancelled) return
           setBridgeConnectionStatus('connected')
-          if (batch.has_more && batch.events.length === 0) {
+          if (previousCursor === null && (batch.events.length !== 0 || batch.has_more)) {
+            throw new Error('NFC bridge did not establish a fresh scan cursor.')
+          }
+          if (previousCursor !== null && batch.has_more && batch.events.length === 0) {
             throw new Error('NFC bridge reported more events but returned none.')
           }
 
@@ -634,9 +659,28 @@ export default function App() {
             setAccessState((current) => current.status === 'error'
               ? { status: 'idle', name: '', studentId: '', role: '', message: '', registrationUrl: '' }
               : current)
-            setScanFeedback((current) => current?.type === 'bridge-error' ? null : current)
-            setErrorMessage('')
-            setStatusMessage('Ready for the next cabinet session.')
+            if (!scanRecoveryPendingRef.current) {
+              setScanFeedback((current) => current?.type === 'bridge-error' ? null : current)
+              setErrorMessage('')
+              setStatusMessage('Ready for the next cabinet session.')
+            }
+          }
+
+          if (previousCursor === null) {
+            const needsRescanNotice = scanRecoveryPendingRef.current || scanBaselineEstablishedRef.current
+            scanBaselineEstablishedRef.current = true
+            scanCursor = batch.next_cursor
+            setBridgeConnectionStatus('connected')
+            if (needsRescanNotice) {
+              const notice = 'Fresh scan cursor established. Scans during the pause were not replayed; tap your card again.'
+              setErrorMessage(notice)
+              setStatusMessage('Fresh cursor established. Tap your card again.')
+              setScanFeedback({
+                type: view === 'participant-scan' ? 'bridge-error' : 'warning',
+                message: notice,
+              })
+            }
+            continue
           }
 
           for (const event of batch.events) {
@@ -646,21 +690,29 @@ export default function App() {
           }
           if (pauseAfterDecision) break
           hasMore = batch.has_more
-          if (hasMore && nfcScanCursorRef.current <= previousCursor) {
+          if (hasMore && scanCursor <= previousCursor) {
             throw new Error('NFC bridge did not advance its event cursor.')
           }
         }
       } catch (error) {
         if (!cancelled && !controller.signal.aborted) {
-          const message = error.message || 'NFC bridge unavailable. Check the NFC service connection.'
+          scanCursor = null
+          const activeScanView = view === 'participant-scan' || view === 'close-scan'
+          if (activeScanView) scanRecoveryPendingRef.current = true
+          const message = activeScanView
+            ? 'NFC scan stream interrupted. Events during recovery will not be replayed; rescan the card after connection returns.'
+            : error.message || 'NFC bridge unavailable. Check the NFC service connection.'
           setBridgeConnectionStatus('unavailable')
           setErrorMessage(message)
           if (bridgeErrorRef.current !== message) {
             bridgeErrorRef.current = message
             setAccessState({ status: 'error', name: '', studentId: '', role: '', message, registrationUrl: '' })
-            if (view === 'participant-scan') {
-              setScanFeedback({ type: 'bridge-error', message })
-              setStatusMessage('NFC reader unavailable. Retrying connection.')
+            if (activeScanView) {
+              setScanFeedback({
+                type: view === 'participant-scan' ? 'bridge-error' : 'warning',
+                message,
+              })
+              setStatusMessage('NFC reader unavailable. Rescan after connection returns.')
             }
           }
         }
@@ -677,23 +729,29 @@ export default function App() {
       window.clearInterval(intervalId)
       bridgeAbortControllerRef.current?.abort()
     }
-  }, [view, selectedSession, requestScanPhotoCapture])
+  }, [view, selectedSession])
 
   useEffect(() => {
-    if (view !== 'status-screen') return undefined
     let cancelled = false
-    fetchNfcServiceStatus()
-      .then((data) => {
+    let timeoutId
+    const refreshHardwareStatus = async () => {
+      try {
+        const data = await fetchNfcServiceStatus()
         if (!cancelled) setServiceStatus(data)
-      })
-      .catch((error) => {
+      } catch (error) {
         if (!cancelled) {
-          setBridgeConnectionStatus('unavailable')
           setServiceStatus({ mode: 'unavailable', error: error.message || 'NFC bridge unavailable. Check the NFC service connection.' })
         }
-      })
-    return () => { cancelled = true }
-  }, [view])
+      } finally {
+        if (!cancelled) timeoutId = window.setTimeout(refreshHardwareStatus, 3000)
+      }
+    }
+    void refreshHardwareStatus()
+    return () => {
+      cancelled = true
+      window.clearTimeout(timeoutId)
+    }
+  }, [])
 
   const occupiedStations = useMemo(() => {
     return sessions
@@ -762,6 +820,25 @@ export default function App() {
     setErrorMessage('')
     setStatusMessage(`${scannedStudents.length} students already recorded. Continue scanning to finish opening.`)
     setView('participant-scan')
+  }
+
+  async function runMotorCommission(station, action) {
+    if (commissioningBusy) return
+    setCommissioningBusy(true)
+    setCommissioningMessage(`Sending ${station} ${action}...`)
+    try {
+      const profile = serviceStatus?.motor?.speed_profile || 'conservative'
+      const data = await sendMotorCommission(station, action, profile)
+      setCommissioningMessage(
+        data.outcome === 'uncertain'
+          ? `${station} ${action}: uncertain detached-motor outcome. Transaction ${data.transaction_id ?? 'none'}; no session was created.`
+          : `${station} ${action}: ${data.outcome}. Transaction ${data.transaction_id ?? 'none'}; no session was created.`,
+      )
+    } catch (error) {
+      setCommissioningMessage(error.message || 'Commissioning command failed.')
+    } finally {
+      setCommissioningBusy(false)
+    }
   }
 
   async function handleStationSelect(station) {
@@ -909,6 +986,15 @@ export default function App() {
 
   async function finalizeSession() {
     if (workflowRequestRef.current) return
+    if (!isStationMotorReady(selectedStation)) {
+      setErrorMessage(
+        blockedStations[selectedStation]?.reason
+          || serviceStatus?.motor?.recovery_reason
+          || 'Cabinet motor is not ready. Check controller connection and safety recovery status.',
+      )
+      setView(pendingAction === 'open' ? 'confirm-session' : 'close-scan')
+      return
+    }
     if (pendingAction === 'open') {
       if (!selectedStation || !selectedSession || selectedSession.workflow_state !== 'opening') {
         setErrorMessage('Start an opening workflow for the selected station before opening the cabinet.')
@@ -967,13 +1053,49 @@ export default function App() {
   }
 
   return (
-    <div className="app-root">
+    <div className="app-root" data-motor-ready={motorReady ? 'true' : 'false'}>
       <TapTrackHeader
         title={SCREEN_TITLES[view] || 'TapTrack Cabinet'}
         bridgeStatus={bridgeConnectionStatus}
         bridgeLabel={bridgeStatusLabel}
         clock={<CabinetClock />}
       />
+      {(!motorReady || Object.keys(blockedStations).length > 0) && (
+        <div className="hardware-readiness-banner" role="status" aria-live="polite">
+          <strong>{Object.keys(blockedStations).length > 0 && motorReady
+            ? Object.entries(blockedStations).map(([station, fault]) => `${station}: ${fault.reason || 'Unexpected limit switch activation; supervised inspection required.'}`).join(' · ')
+            : motorReadinessMessage}</strong>
+        </div>
+      )}
+      {view === 'motor-commission' && (
+        <Screen className="home-screen">
+          <div className="home-shell">
+            <div className="hero-card cabinet-home-card">
+              <div className="title-block">
+                <h1 className="title">Detached Motor Commissioning</h1>
+                <p className="subtitle">No member access session is created or modified.</p>
+              </div>
+              <p className="muted" role="status">{commissioningMessage}</p>
+              <div className="button-row">
+                {['Station 1', 'Station 2'].flatMap((station) => ['OPEN', 'CLOSE'].map((action) => (
+                  <button
+                    key={`${station}-${action}`}
+                    className="btn primary"
+                    disabled={commissioningBusy || !isStationMotorReady(station)}
+                    onClick={() => runMotorCommission(station, action)}
+                  >
+                    {station.toUpperCase()} {action}
+                  </button>
+                )))}
+              </div>
+              <div className="button-row">
+                <button className="btn ghost" onClick={() => setView('home')} disabled={commissioningBusy}>Exit Commissioning</button>
+              </div>
+            </div>
+          </div>
+        </Screen>
+      )}
+
       {view === 'home' && (
         <Screen className="home-screen">
           <div className="home-shell">
@@ -1283,16 +1405,17 @@ export default function App() {
               {readerStations.map((station) => {
                 const session = sessions.find((item) => item.status === 'open' && item.station === station)
                 const resuming = session?.workflow_state === 'opening'
+                const stationFault = blockedStations[station]
                 return (
                   <StationCard
                     key={station}
                     label={stationLabel(station)}
-                    state={session ? resuming ? 'busy' : 'occupied' : 'available'}
-                    detail={resuming ? 'An opening session can be resumed.' : session ? 'An active session is using this station.' : 'Ready to begin a group session.'}
+                    state={stationFault ? 'busy' : session ? resuming ? 'busy' : 'occupied' : 'available'}
+                    detail={stationFault?.reason || (resuming ? 'An opening session can be resumed.' : session ? 'An active session is using this station.' : 'Ready to begin a group session.')}
                     onClick={() => handleStationSelect(station)}
-                    disabled={workflowBusy || Boolean(session && !resuming)}
+                    disabled={workflowBusy || Boolean(blockedStations[station]) || Boolean(session && !resuming)}
                   >
-                    <span className="station-card-action">{workflowBusy ? 'PLEASE WAIT…' : resuming ? 'RESUME OPENING' : session ? 'IN USE' : 'SELECT STATION'}</span>
+                    <span className="station-card-action">{workflowBusy ? 'PLEASE WAIT…' : stationFault ? 'SAFETY RECOVERY REQUIRED' : resuming ? 'RESUME OPENING' : session ? 'IN USE' : 'SELECT STATION'}</span>
                   </StationCard>
                 )
               })}
@@ -1315,23 +1438,25 @@ export default function App() {
               {readerStations.map((station) => {
                 const session = sessions.find((item) => item.status === 'open' && item.station === station)
                 const inProgress = session?.workflow_state === 'opening' || session?.workflow_state === 'closing'
+                const stationFault = blockedStations[station]
                 return (
                   <StationCard
                     key={station}
                     label={stationLabel(station)}
-                    state={!session ? 'available' : inProgress ? 'busy' : 'occupied'}
-                    detail={session
+                    state={stationFault ? 'busy' : !session ? 'available' : inProgress ? 'busy' : 'occupied'}
+                    detail={stationFault?.reason || (session
                       ? `${getParticipantCount(session)} participants · opened ${formatSessionTime(session.openedAt)}`
-                      : 'No active session'}
+                      : 'No active session')}
                   >
                     <button
                       className={`btn ${session ? 'primary' : 'ghost'} close-station-action`}
                       onClick={() => session?.workflow_state === 'opening'
                         ? resumeOpeningSession(session)
                         : session ? selectSessionToClose(station) : undefined}
-                      disabled={workflowBusy || !session}
+                      disabled={workflowBusy || !session || Boolean(blockedStations[station])}
                     >
-                      {!session ? 'NO ACTIVE SESSION'
+                      {stationFault ? 'SAFETY RECOVERY REQUIRED'
+                        : !session ? 'NO ACTIVE SESSION'
                         : session.workflow_state === 'opening' ? workflowBusy ? 'PLEASE WAIT…' : 'RESUME OPENING'
                           : session.workflow_state === 'closing' ? workflowBusy ? 'PLEASE WAIT…' : 'CONTINUE CLOSING'
                             : workflowBusy ? 'PLEASE WAIT…' : `CLOSE ${stationLabel(station).toUpperCase()}`}
@@ -1488,7 +1613,7 @@ export default function App() {
               {pendingAction === 'open'
                 ? <button className="btn ghost" onClick={() => setView('participant-scan')}>BACK</button>
                 : <button className="btn ghost" onClick={() => setView('close-scan')}>BACK TO CARD TAPPING</button>}
-              <button className="btn primary" onClick={finalizeSession} disabled={workflowBusy}>{workflowBusy ? pendingAction === 'open' ? 'OPENING…' : 'CLOSING…' : pendingAction === 'open' ? 'OPEN CABINET' : `CLOSE ${stationLabel(selectedStation).toUpperCase()}`}</button>
+              <button className="btn primary" onClick={finalizeSession} disabled={workflowBusy || !isStationMotorReady(selectedStation)}>{workflowBusy ? pendingAction === 'open' ? 'OPENING…' : 'CLOSING…' : !isStationMotorReady(selectedStation) ? 'CABINET NOT READY' : pendingAction === 'open' ? 'OPEN CABINET' : `CLOSE ${stationLabel(selectedStation).toUpperCase()}`}</button>
             </div>
           </div>
         </Screen>
@@ -1603,6 +1728,9 @@ export default function App() {
                     <p>Motor actuation: {serviceStatus.motor.actuation_enabled ? 'Enabled' : 'Disabled'}</p>
                     <p>Controller connection: {serviceStatus.motor.serial_connection || 'Not reported'}</p>
                     <p>Controller armed: {serviceStatus.motor.armed ? 'Yes' : 'No'}</p>
+                    <p>Hardware state: {motorReady ? 'Cabinet ready' : serviceStatus.motor.safety_recovery_required ? 'Safety recovery required' : serviceStatus.motor.serial_connection === 'disconnected' ? 'Reconnecting' : 'Physical position unknown'}</p>
+                    {serviceStatus.motor.recovery_reason && <p>Safety status: {serviceStatus.motor.recovery_reason}</p>}
+                    {serviceStatus.motor.fault_code && <p>Fault code: {serviceStatus.motor.fault_code}</p>}
                     <p>Physical cabinet position: {serviceStatus.motor.physical_movement_verified === true ? 'Verified' : serviceStatus.motor.physical_movement_verified === false ? 'Not verified' : 'Not reported by controller'}</p>
                   </div>
                 )}

@@ -90,7 +90,7 @@ describe('access-log photo role views', () => {
         : <Page />
     render(page)
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(300)
     })
 
     const rowThumbnail = screen.getByRole('img', { name: `Access event ${eventId} photo thumbnail` })

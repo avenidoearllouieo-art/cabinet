@@ -32,6 +32,7 @@ from motor_controller import (
     MotorOutcome,
     OPEN_REQUEST_EXPIRED,
     SerialMotorController,
+    configured_bench_mode,
 )
 from motor_recovery import MotorRecoveryServer
 from motor_identity import canonical_session_uuid
@@ -47,6 +48,23 @@ from workflow_timing import (
 
 BRIDGE_HOST = '127.0.0.1'
 BRIDGE_PORT = 5001
+MOTOR_COMMISSIONING_RUNTIME_MARKER = Path('/run/taptrack-motor-commission.enabled')
+MOTOR_COMMISSIONING_PERSISTENT_MARKER = Path('/etc/taptrack/motor-commission.in-progress')
+
+
+def motor_commissioning_markers() -> tuple[bool, bool]:
+    return (
+        MOTOR_COMMISSIONING_RUNTIME_MARKER.is_file(),
+        MOTOR_COMMISSIONING_PERSISTENT_MARKER.is_file(),
+    )
+
+
+def motor_commissioning_in_progress() -> bool:
+    return any(motor_commissioning_markers())
+
+
+def motor_commissioning_enabled() -> bool:
+    return all(motor_commissioning_markers())
 DJANGO_API_BASE_URL = os.environ.get('TAPTRACK_DJANGO_API_BASE_URL', '').strip().rstrip('/')
 DJANGO_VERIFY_URL = os.environ.get('TAPTRACK_DJANGO_VERIFY_URL') or (
     f'{DJANGO_API_BASE_URL}/verify-nfc/' if DJANGO_API_BASE_URL
@@ -250,18 +268,23 @@ def create_motor_controller() -> MockMotorController | SerialMotorController:
             raise RuntimeError('TAPTRACK_MOTOR_ACTUATION_ENABLED cannot be true in mock mode.')
         return MockMotorController()
 
+    bench_mode = configured_bench_mode()
     if actuation_enabled:
-        required_confirmations = (
+        required_confirmations = [
             'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED',
             'TAPTRACK_MOTOR_ESTOP_INSTALLED',
             'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED',
-            'TAPTRACK_MOTOR_BENCH_OPEN_ONLY_CONFIRMED',
             'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED',
-        )
+        ]
+        required_confirmations.append({
+            'open_only': 'TAPTRACK_MOTOR_BENCH_OPEN_ONLY_CONFIRMED',
+            'bidirectional': 'TAPTRACK_MOTOR_BIDIRECTIONAL_CONFIRMED',
+            'four_limits': 'TAPTRACK_MOTOR_FOUR_LIMITS_CONFIRMED',
+        }[bench_mode])
         if any(os.environ.get(name, '').strip().lower() != 'true' for name in required_confirmations):
             raise RuntimeError(
                 'Serial motor actuation requires confirmed limit switches, an emergency stop, '
-                'an approved recovery procedure, verified OPEN-only bench wiring, and an independent hardware stop.'
+                'an approved recovery procedure, verified selected motor protocol, and an independent hardware stop.'
             )
         if (not _workflow_proxy_token()
                 or os.environ.get('TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED') != 'true'):
@@ -289,10 +312,14 @@ def create_motor_controller() -> MockMotorController | SerialMotorController:
         raise RuntimeError('Motor baud rate and response timeout must be numeric.') from error
     if baud_rate <= 0 or not math.isfinite(response_timeout) or response_timeout <= 0:
         raise RuntimeError('Motor baud rate and response timeout must be positive.')
+    speed_profile = os.environ.get('TAPTRACK_MOTOR_SPEED_PROFILE', 'conservative').strip().lower()
+    if speed_profile not in {'conservative', 'medium', 'fast'}:
+        raise RuntimeError('TAPTRACK_MOTOR_SPEED_PROFILE must be conservative, medium, or fast.')
     return SerialMotorController(
         device=device,
         baud_rate=baud_rate,
         response_timeout=response_timeout,
+        speed_profile=speed_profile,
     )
 
 
@@ -968,6 +995,12 @@ class SQLiteScanEventStore:
             ))
             return int(cursor.lastrowid)
 
+    def latest_scan_id(self) -> int:
+        with self._lock, self._connection() as connection:
+            return connection.execute(
+                'SELECT COALESCE(MAX(event_id), 0) FROM scan_events'
+            ).fetchone()[0]
+
     def list_after(self, after: int, limit: int) -> tuple[list[dict], bool]:
         with self._lock, self._connection() as connection:
             rows = connection.execute('''
@@ -1099,10 +1132,17 @@ class NFCServiceState:
 
     def card_detected(self, uid: str, event_id: int | None = None) -> None:
         with self._lock:
+            self.reader_connected = True
             self.uid = uid
             self.state = 'detected'
             self.error = None
             self.event_id = event_id if event_id is not None else self.event_id + 1
+
+    def reader_available(self) -> None:
+        with self._lock:
+            self.reader_connected = True
+            self.state = 'waiting'
+            self.error = None
 
     def card_removed(self) -> None:
         with self._lock:
@@ -1111,6 +1151,7 @@ class NFCServiceState:
 
     def reader_error(self, message: str) -> None:
         with self._lock:
+            self.reader_connected = False
             self.uid = None
             self.state = 'error'
             self.error = message
@@ -1663,7 +1704,11 @@ class NFCService:
                     error='Action state is unavailable; dispatch skipped.',
                 )
 
-            if action == 'CLOSE':
+            close_available = (
+                isinstance(self.motor_controller, SerialMotorController)
+                and self.motor_controller.bench_mode in ('bidirectional', 'four_limits')
+            )
+            if action == 'CLOSE' and not close_available:
                 inhibited_reason, reason_code = CLOSE_UNAVAILABLE, 'bench_open_only'
             elif not self.motor_actuation_enabled:
                 inhibited_reason, reason_code = MOTOR_ACTUATION_DISABLED, 'actuation_disabled'
@@ -1881,10 +1926,14 @@ class NFCService:
             self.motor_controller.start()
         while not self._stop_event.is_set():
             try:
+                connect_reader = getattr(self.reader, 'connect', None)
+                if callable(connect_reader):
+                    if not connect_reader():
+                        raise ReaderUnavailable('IC Reader was not found.')
+                    self.state.reader_available()
                 uid = self.reader.wait_for_card()
                 if not uid:
                     continue
-                self.state.reader_connected = True
                 self.process_uid(uid)
                 self.reader.wait_for_removal()
                 self.state.card_removed()
@@ -2021,6 +2070,9 @@ class NFCHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus(status_code), payload)
             return
         if path == '/cabinet/workflow':
+            if motor_commissioning_in_progress():
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {'error': 'Cabinet workflows are blocked during motor commissioning.'})
+                return
             try:
                 status_code, payload = self.server.service.verifier.workflow()
                 self._send_json(HTTPStatus(status_code), payload)
@@ -2032,6 +2084,17 @@ class NFCHandler(BaseHTTPRequestHandler):
             return
 
         parameters = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        if 'tail' in parameters:
+            if parameters != {'tail': ['1']}:
+                self._send_json(HTTPStatus.BAD_REQUEST, {'error': 'Use tail=1 without other scan parameters.'})
+                return
+            self._send_json(HTTPStatus.OK, {
+                'events': [],
+                'next_cursor': self.server.store.latest_scan_id(),
+                'has_more': False,
+            })
+            return
+
         try:
             after_values = parameters.get('after', ['0'])
             limit_values = parameters.get('limit', [str(DEFAULT_LIMIT)])
@@ -2112,23 +2175,63 @@ class NFCHandler(BaseHTTPRequestHandler):
             except RuntimeError as error:
                 self._send_json(HTTPStatus.CONFLICT, {'error': sanitize_error(error)})
             return
-        if path == '/photo/capture':
+        if path == '/cabinet/motor-commission':
+            if not motor_commissioning_enabled():
+                self._send_json(HTTPStatus.FORBIDDEN, {'error': 'Motor commissioning is not enabled.'})
+                return
+            supplied_tokens = self.headers.get_all(WORKFLOW_PROXY_HEADER, [])
+            origins = self.headers.get_all('Origin', [])
+            if (
+                not service.workflow_proxy_token
+                or len(supplied_tokens) != 1
+                or not WORKFLOW_PROXY_TOKEN_PATTERN.fullmatch(supplied_tokens[0])
+                or not secrets.compare_digest(supplied_tokens[0], service.workflow_proxy_token)
+                or len(origins) != 1
+                or origins[0] not in ALLOWED_ORIGINS
+            ):
+                self._send_json(HTTPStatus.FORBIDDEN, {'error': 'Motor commissioning requires authorized kiosk ingress.'})
+                return
             try:
-                length = int(self.headers.get('Content-Length', '0'))
-                payload = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
-                event_id = payload.get('event_id')
-                if isinstance(event_id, bool) or not isinstance(event_id, int) or event_id < 1:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {'success': False, 'error': 'A valid access event ID is required.'})
-                    return
-                if service.photo_capture is None:
-                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {'success': False, 'event_id': event_id})
-                    return
-                captured = service.capture_access_log_photo(event_id)
-                self._send_json(HTTPStatus.OK, {'success': captured, 'event_id': event_id})
-            except (ValueError, json.JSONDecodeError):
-                self._send_json(HTTPStatus.BAD_REQUEST, {'success': False, 'error': 'Invalid photo capture payload.'})
+                payload = self._read_json_body()
+                if set(payload) != {'station', 'action', 'profile'}:
+                    raise ValueError('Commissioning body must contain station, action, and profile.')
+                station = str(payload['station'])
+                action = str(payload['action']).strip().upper()
+                profile = str(payload['profile']).strip().lower()
+                if station not in ('Station 1', 'Station 2'):
+                    raise ValueError('Invalid commissioning station.')
+                if action not in ('OPEN', 'CLOSE'):
+                    raise ValueError('Invalid commissioning action.')
+                if profile not in ('conservative', 'medium', 'fast'):
+                    raise ValueError('Invalid commissioning speed profile.')
+                if not isinstance(service.motor_controller, SerialMotorController):
+                    raise RuntimeError('Commissioning requires the serial motor controller.')
+                service.motor_controller.configure_speed(profile)
+                result = service.motor_controller.command(station, action)
+                self._send_json(HTTPStatus.OK, {
+                    'commission_only': True,
+                    'station': station,
+                    'action': action,
+                    'profile': profile,
+                    'outcome': result.outcome.value,
+                    'transaction_id': result.transaction_id,
+                    'command_transmitted': result.command_transmitted,
+                    'physical_movement_verified': False,
+                    'error': result.error,
+                })
+            except (ValueError, RuntimeError) as error:
+                self._send_json(HTTPStatus.CONFLICT, {'commission_only': True, 'error': sanitize_error(error)})
+            except TimeoutError:
+                self._send_json(HTTPStatus.REQUEST_TIMEOUT, {'commission_only': True, 'error': 'Motor commissioning timed out.'})
+            return
+        if path == '/photo/capture':
+            self.close_connection = True
+            self._send_json(HTTPStatus.GONE, {'success': False, 'error': 'Photos are captured by live scans.'})
             return
         if path == '/cabinet/workflow':
+            if motor_commissioning_in_progress():
+                self._send_workflow_json(HTTPStatus.SERVICE_UNAVAILABLE, {'error': 'Cabinet workflows are blocked during motor commissioning.'})
+                return
             supplied_tokens = self.headers.get_all(WORKFLOW_PROXY_HEADER, [])
             origins = self.headers.get_all('Origin', [])
             if (

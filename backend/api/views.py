@@ -3314,10 +3314,11 @@ class AccessLogViewSet(viewsets.ReadOnlyModelViewSet):
         elif user.role == User.RoleChoices.STUDENT:
             cabinet_sessions = cabinet_sessions.filter(opened_by=user).distinct()
 
-        return Response({
+        successful_access_count = base_qs.filter(status=AccessLog.AccessStatusChoices.SUCCESS).count()
+        stats = {
             'start': start.isoformat(),
             'end': end.isoformat(),
-            'successful_access': base_qs.filter(status=AccessLog.AccessStatusChoices.SUCCESS).count(),
+            'successful_access': successful_access_count,
             'denied_access': base_qs.filter(status__in=denied_statuses).exclude(
                 Q(reason__icontains='timeout') |
                 Q(reason__icontains='motor') |
@@ -3336,7 +3337,19 @@ class AccessLogViewSet(viewsets.ReadOnlyModelViewSet):
             ).count(),
             'cabinet_sessions': cabinet_sessions.count(),
             'unique_users': base_qs.filter(user__isnull=False).values('user').distinct().count(),
-        })
+        }
+        if preset == 'today':
+            stats.update({
+                'total_accesses_today': base_qs.count(),
+                'successful_accesses_today': successful_access_count,
+                'failed_accesses_today': base_qs.filter(status__in=denied_statuses).count(),
+            })
+            if user.role != User.RoleChoices.STUDENT:
+                stats['active_students_today'] = base_qs.filter(
+                    user__role=User.RoleChoices.STUDENT,
+                ).values('user_id').distinct().count()
+
+        return Response(stats)
 
 
 class NotificationViewSet(viewsets.ModelViewSet):

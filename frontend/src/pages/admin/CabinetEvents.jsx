@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import api from '../../services/api.js'
 import PageHeader from '../../components/PageHeader'
-import SummaryCard from '../../components/SummaryCard'
 import DataTable from '../../components/DataTable'
 import StatusBadge from '../../components/StatusBadge'
-import ViewCabinetEventModal from '../../components/cabinetevents/ViewCabinetEventModal.jsx'
 import DeleteCabinetEventModal from '../../components/cabinetevents/DeleteCabinetEventModal.jsx'
 import SearchField from '../../components/SearchField.jsx'
 import Modal from '../../components/Modal.jsx'
 import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
-import { Box } from 'lucide-react'
 
 export default function CabinetEvents() {
   const [events, setEvents] = useState([])
@@ -23,7 +20,6 @@ export default function CabinetEvents() {
   const [sortOrder, setSortOrder] = useState('newest')
   const [isDetailsOpen, setIsDetailsOpen] = useState(false)
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
-  const [viewingEventId, setViewingEventId] = useState(null)
   const [selectedEvent, setSelectedEvent] = useState(null)
   const [deletingEvent, setDeletingEvent] = useState(null)
   const [toastMessage, setToastMessage] = useState('')
@@ -32,9 +28,6 @@ export default function CabinetEvents() {
   const [serverCount, setServerCount] = useState(0)
   const [sessionStats, setSessionStats] = useState({ active_sessions: 0, completed_sessions: 0, average_completed_duration_seconds: 0, sessions_pending_closing_attendance: 0 })
   const nearbyPages = [...new Set([1, Math.max(1, Math.ceil(serverCount / pageSize)), page - 1, page, page + 1].filter((pageNumber) => pageNumber >= 1 && pageNumber <= Math.max(1, Math.ceil(serverCount / pageSize))))].sort((left, right) => left - right)
-  const params = new URLSearchParams(window.location.search)
-  const selectedUserId = params.get('user') || params.get('user_id')
-
   const fetchEvents = useCallback(async () => {
     try {
       setLoading(true)
@@ -78,7 +71,6 @@ export default function CabinetEvents() {
     setIsDeleteModalOpen(false)
     setDeletingEvent(null)
     setIsDetailsOpen(false)
-    setViewingEventId(null)
     setSelectedEvent(null)
     window.setTimeout(() => setToastMessage(''), 4000)
 
@@ -91,25 +83,14 @@ export default function CabinetEvents() {
 
   const handleOpenDetails = (id, row) => {
     if (!id) return
-    setViewingEventId(id)
     setSelectedEvent(row || null)
     setIsDetailsOpen(true)
   }
 
   const filteredEvents = useMemo(() => events, [events])
 
-  const totalEvents = events.length
-  const cabinetOpened = events.filter((event) => event.event_type === 'Cabinet Opened').length
-  const cabinetClosed = events.filter((event) => event.event_type === 'Cabinet Closed').length
-  const activeSessions = events.filter((event) => event.event_type === 'Access Granted').length
-
   const uniqueCabinets = [...new Set(events.flatMap((event) => [event.station, event.cabinet_id]).filter(Boolean))].sort()
   const uniqueSections = [...new Set(events.map((event) => event.section_name).filter(Boolean))].sort()
-
-  const getResultBadge = (result) => {
-    if (!result || result === '—') return <span className="text-[#6B7280]">—</span>
-    return <StatusBadge status={result} label={result} />
-  }
 
   const formatTimestamp = (value, fallback = 'Not recorded') => value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : fallback
   const formatDuration = (seconds) => seconds == null ? 'Not recorded' : seconds < 60 ? `${seconds} sec` : `${Math.floor(seconds / 60)} min`
@@ -259,7 +240,7 @@ export default function CabinetEvents() {
 
       <Modal
         isOpen={isDetailsOpen}
-        onClose={() => { setIsDetailsOpen(false); setSelectedEvent(null); setViewingEventId(null) }}
+        onClose={() => { setIsDetailsOpen(false); setSelectedEvent(null) }}
         title="Cabinet session details"
         description={selectedEvent ? `Session #${selectedEvent.id} · ${selectedEvent.station}` : ''}
         drawer

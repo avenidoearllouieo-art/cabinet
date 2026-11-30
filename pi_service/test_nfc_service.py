@@ -1,3 +1,4 @@
+import email.message
 import json
 import hashlib
 import http.client
@@ -41,12 +42,20 @@ from nfc_service import (
 from reader_adapters import EvdevNFCReader, ReaderUnavailable, UIDKeyParser, build_key_map
 from motor_controller import MotorCommandResult, MotorOutcome, SerialMotorController
 from workflow_timing import (
-    INGRESS_AGE_HEADER, INGRESS_FORWARDED_AT_HEADER, WORKFLOW_EXPIRED_CODE, WorkflowIngressClock,
+    INGRESS_AGE_HEADER, INGRESS_FORWARDED_AT_HEADER, WORKFLOW_EXPIRED_CODE,
+    IngressExpired, IngressTimingError, WorkflowIngressClock,
 )
 
 
 def workflow_uuid(identifier):
     return str(UUID(bytes=hashlib.sha256(str(identifier).encode()).digest()[:16], version=4))
+
+
+def workflow_timing_headers(age='0.000', forwarded_at=None):
+    headers = email.message.Message()
+    headers[INGRESS_AGE_HEADER] = age
+    headers[INGRESS_FORWARDED_AT_HEADER] = f'{time.time() if forwarded_at is None else forwarded_at:.3f}'
+    return headers
 
 
 class FakeVerifier:
@@ -230,10 +239,43 @@ class NFCServiceTests(unittest.TestCase):
         self.assertEqual(reader.wait_for_card(), '12')
         self.assertTrue(unrelated.closed)
 
+    def test_evdev_connection_state_is_available_before_card_input(self):
+        reader_device = FakeInputDevice('/dev/input/event5', 'IC Reader', [])
+        reader = EvdevNFCReader(FakeEvdev([reader_device], make_fake_ecodes()))
+
+        self.assertTrue(reader.connect())
+        self.assertTrue(reader.reader_connected)
+
     def test_evdev_reader_reports_missing_device(self):
         reader = EvdevNFCReader(FakeEvdev([], make_fake_ecodes()))
         with self.assertRaises(ReaderUnavailable):
             reader.wait_for_card()
+
+    def test_service_reports_reader_connected_while_waiting_for_first_card(self):
+        waiting = threading.Event()
+        release = threading.Event()
+
+        class WaitingReader:
+            def connect(self):
+                return True
+
+            def wait_for_card(self):
+                waiting.set()
+                release.wait(timeout=2)
+                return None
+
+            def close(self):
+                release.set()
+
+        reader = WaitingReader()
+        service = NFCService(reader, self.store, FakeVerifier(), motor_controller=MockMotorController())
+        worker = threading.Thread(target=service.run)
+        worker.start()
+        self.assertTrue(waiting.wait(timeout=1))
+        self.assertTrue(service.state.snapshot()['reader_connected'])
+        service.stop()
+        worker.join(timeout=1)
+        self.assertFalse(worker.is_alive())
 
     def test_django_verifier_posts_once_with_uid_and_server_key(self):
         calls = []
@@ -822,6 +864,24 @@ class MotorDispatchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'limit switches, an emergency stop'):
                 create_motor_controller()
 
+    def test_four_limit_actuation_requires_its_own_protocol_confirmation(self):
+        safety_env = {
+            'TAPTRACK_MOTOR_MODE': 'serial',
+            'TAPTRACK_MOTOR_BENCH_MODE': 'four_limits',
+            'TAPTRACK_MOTOR_ACTUATION_ENABLED': 'true',
+            'TAPTRACK_MOTOR_SERIAL_DEVICE': '/dev/serial/by-id/usb-TapTrack-controller',
+            'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_ESTOP_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED': 'true',
+            'TAPTRACK_MOTOR_BENCH_OPEN_ONLY_CONFIRMED': 'true',
+            'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED': 'true',
+            'TAPTRACK_CABINET_WORKFLOW_PROXY_TOKEN': 'c' * 64,
+            'TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED': 'true',
+        }
+        with patch.dict(os.environ, safety_env, clear=True):
+            with self.assertRaisesRegex(RuntimeError, 'verified selected motor protocol'):
+                create_motor_controller()
+
     def test_serial_actuation_requires_configured_and_verified_workflow_ingress(self):
         safety_env = {
             'TAPTRACK_MOTOR_MODE': 'serial',
@@ -1204,6 +1264,18 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         with urllib.request.urlopen(urllib.request.Request(self.url + path, headers=headers)) as response:
             return response.status, response.headers, json.loads(response.read().decode('utf-8'))
 
+    def append_scan_events(self, count, prefix='CURSOR'):
+        event_ids = []
+        for index in range(count):
+            event_ids.append(self.store.append({
+                'uid': f'{prefix}-{index}',
+                'timestamp': f'2026-11-29T00:{index // 60:02d}:{index % 60:02d}+00:00',
+                'status': 'registered',
+                'http_status': 200,
+                'django_response': {'success': True},
+            }))
+        return event_ids
+
     def post_json(self, path, payload, origin='http://127.0.0.1:4000', *,
                   proxy_token=TEST_WORKFLOW_PROXY_TOKEN, content_type='application/json', ingress_headers=None):
         headers = {'Content-Type': content_type}
@@ -1222,6 +1294,59 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         )
         with urllib.request.urlopen(request) as response:
             return response.status, json.loads(response.read().decode('utf-8'))
+
+    def test_commissioning_marker_transitions_fail_closed_across_restart_and_reboot(self):
+        self.service.verifier.workflow = lambda command=None, station=None: (200, {})
+        phases = (
+            ((True, True), HTTPStatus.SERVICE_UNAVAILABLE),
+            ((True, True), HTTPStatus.SERVICE_UNAVAILABLE),  # Service restart: both markers remain.
+            ((False, True), HTTPStatus.SERVICE_UNAVAILABLE),  # Host reboot: runtime marker is gone.
+            ((True, False), HTTPStatus.SERVICE_UNAVAILABLE),  # Interrupted entry: runtime marker alone.
+            ((False, False), HTTPStatus.OK),  # Normal exit after motion has stopped.
+        )
+        for markers, expected_workflow_status in phases:
+            with self.subTest(markers=markers), patch('nfc_service.motor_commissioning_markers', return_value=markers):
+                try:
+                    status, _ = self.post_json(
+                        '/cabinet/workflow',
+                        {'command': 'finish_open', 'station': 'Station 1'},
+                    )
+                except urllib.error.HTTPError as error:
+                    status = error.code
+                self.assertEqual(status, expected_workflow_status)
+
+                request = urllib.request.Request(
+                    self.url + '/cabinet/motor-commission',
+                    data=b'{}',
+                    headers={'Content-Type': 'application/json'},
+                    method='POST',
+                )
+                with self.assertRaises(urllib.error.HTTPError) as commission_error:
+                    urllib.request.urlopen(request)
+                self.assertEqual(commission_error.exception.code, HTTPStatus.FORBIDDEN)
+
+    def test_commissioning_requires_both_markers_before_existing_authorization_checks(self):
+        with patch('nfc_service.motor_commissioning_markers', return_value=(True, False)):
+            request = urllib.request.Request(
+                self.url + '/cabinet/motor-commission',
+                data=b'{}',
+                headers={'Content-Type': 'application/json'},
+                method='POST',
+            )
+            with self.assertRaises(urllib.error.HTTPError) as commission_error:
+                urllib.request.urlopen(request)
+            self.assertEqual(commission_error.exception.code, HTTPStatus.FORBIDDEN)
+
+        with patch('nfc_service.motor_commissioning_markers', return_value=(True, True)):
+            request = urllib.request.Request(
+                self.url + '/cabinet/motor-commission',
+                data=b'{}',
+                headers={'Content-Type': 'application/json'},
+                method='POST',
+            )
+            with self.assertRaises(urllib.error.HTTPError) as authorization_error:
+                urllib.request.urlopen(request)
+            self.assertEqual(authorization_error.exception.code, HTTPStatus.FORBIDDEN)
 
     def test_bridge_binds_to_loopback_default_and_has_expected_port(self):
         self.assertEqual(BRIDGE_HOST, '127.0.0.1')
@@ -1263,6 +1388,7 @@ class NFCBridgeHTTPTests(unittest.TestCase):
     def test_nfc_status_reports_motor_mode_without_claiming_physical_readiness(self):
         serial_controller = SerialMotorController(
             device='/dev/serial/by-id/usb-TapTrack-test-controller',
+            state_path=Path(self.temp_dir.name) / 'motor-state.json',
         )
         self.service.motor_controller = serial_controller
         self.service.motor_actuation_enabled = False
@@ -1279,10 +1405,14 @@ class NFCBridgeHTTPTests(unittest.TestCase):
             'safety_recovery_required': True,
             'recovery_reason': serial_controller.status_snapshot()['recovery_reason'],
             'bench_mode': 'open_only',
+            'speed_profile': serial_controller.status_snapshot()['speed_profile'],
             'close_available': False,
             'stop_latched': None,
             'open_inputs': None,
             'physical_movement_verified': False,
+            'fault_code': 'PHYSICAL_POSITION_UNKNOWN',
+            'blocked_stations': {},
+            'persistent_state': serial_controller.status_snapshot()['persistent_state'],
         })
         self.assertIsNone(serial_controller._serial)
 
@@ -1332,6 +1462,89 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         status, _, body = self.get_json('/api/scans?after=19&limit=50')
         self.assertEqual(status, 200)
         self.assertEqual(body, {'events': [], 'next_cursor': 19, 'has_more': False})
+
+    def test_tail_one_establishes_cursor_for_empty_scan_database(self):
+        status, _, body = self.get_json('/api/scans?tail=1')
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'events': [], 'next_cursor': 0, 'has_more': False})
+
+    def test_tail_one_skips_more_than_fifty_historical_events(self):
+        event_ids = self.append_scan_events(75, prefix='HISTORY')
+
+        status, _, body = self.get_json('/api/scans?tail=1')
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'events': [], 'next_cursor': event_ids[-1], 'has_more': False})
+
+    def test_scan_after_fresh_cursor_returns_new_events_only(self):
+        self.append_scan_events(60, prefix='OLD')
+        _, _, baseline = self.get_json('/api/scans?tail=1')
+        new_event_id = self.append_scan_events(1, prefix='NEW')[0]
+
+        status, _, body = self.get_json(f"/api/scans?after={baseline['next_cursor']}&limit=50")
+
+        self.assertEqual(status, 200)
+        self.assertEqual([event['event_id'] for event in body['events']], [new_event_id])
+        self.assertEqual(body['next_cursor'], new_event_id)
+        self.assertFalse(body['has_more'])
+
+    def test_tail_one_rejects_invalid_repeated_and_combined_parameters(self):
+        invalid_queries = (
+            'tail=0',
+            'tail=',
+            'tail=2',
+            'tail=1&tail=1',
+            'tail=1&after=0',
+            'tail=1&limit=50',
+        )
+        for query in invalid_queries:
+            with self.subTest(query=query), self.assertRaises(urllib.error.HTTPError) as raised:
+                self.get_json(f'/api/scans?{query}')
+            self.assertEqual(raised.exception.code, HTTPStatus.BAD_REQUEST)
+            raised.exception.close()
+
+    def test_scan_tail_preserves_normal_after_limit_pagination(self):
+        event_ids = self.append_scan_events(55, prefix='PAGE')
+
+        first_status, _, first = self.get_json('/api/scans?after=0&limit=50')
+        second_status, _, second = self.get_json('/api/scans?after=50&limit=50')
+
+        self.assertEqual(first_status, 200)
+        self.assertEqual(len(first['events']), 50)
+        self.assertEqual(first['next_cursor'], event_ids[49])
+        self.assertTrue(first['has_more'])
+        self.assertEqual(second_status, 200)
+        self.assertEqual([event['event_id'] for event in second['events']], event_ids[50:])
+        self.assertEqual(second['next_cursor'], event_ids[-1])
+        self.assertFalse(second['has_more'])
+
+    def test_tail_cursor_persists_across_nfc_service_restart(self):
+        event_ids = self.append_scan_events(12, prefix='RESTART')
+        database_path = self.store.database_path
+        self.service.stop()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+        self.store = SQLiteScanEventStore(database_path)
+        self.service = NFCService(
+            MockNFCReader(),
+            self.store,
+            FakeVerifier((200, {})),
+            motor_controller=MockMotorController(),
+            motor_actuation_enabled=False,
+        )
+        self.service.workflow_proxy_token = TEST_WORKFLOW_PROXY_TOKEN
+        self.server = create_http_server(self.store, self.service, host='127.0.0.1', port=0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
+
+        status, _, body = self.get_json('/api/scans?tail=1')
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'events': [], 'next_cursor': event_ids[-1], 'has_more': False})
 
     def test_password_recovery_handoff_routes_only_the_next_card_to_django(self):
         status, handoff = self.post_json('/password-reset/handoff', {'request_id': 'opaque-reset-id-123'})
@@ -1613,15 +1826,89 @@ class NFCBridgeHTTPTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 403)
                 workflow.assert_not_called()
 
+    def test_boot_clock_sync_before_first_valid_request_does_not_latch_ingress(self):
+        unsynchronized_wall = time.time() - 30
+        with patch('workflow_timing.time.time', return_value=unsynchronized_wall):
+            clock = WorkflowIngressClock()
+        self.assertIsNone(clock._baseline)
+
+        deadline = clock.deadline(workflow_timing_headers())
+
+        self.assertIsNotNone(clock._baseline)
+        self.assertGreater(deadline, time.monotonic())
+        self.assertFalse(clock._clock_fault)
+
+    def test_concurrent_timing_requests_are_serialized(self):
+        clock = WorkflowIngressClock()
+
+        class LockProbe:
+            def __init__(self):
+                self.lock = threading.Lock()
+                self.stats_lock = threading.Lock()
+                self.active = 0
+                self.max_active = 0
+                self.entries = 0
+
+            def __enter__(self):
+                self.lock.acquire()
+                with self.stats_lock:
+                    self.active += 1
+                    self.entries += 1
+                    self.max_active = max(self.max_active, self.active)
+                time.sleep(0.002)
+                return self
+
+            def __exit__(self, _exception_type, _exception, _traceback):
+                with self.stats_lock:
+                    self.active -= 1
+                self.lock.release()
+
+        lock_probe = LockProbe()
+        clock._lock = lock_probe
+        headers = workflow_timing_headers()
+        start = threading.Barrier(8)
+
+        def request_deadline():
+            start.wait(timeout=2)
+            return clock.deadline(headers)
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            deadlines = list(executor.map(lambda _index: request_deadline(), range(8)))
+
+        self.assertEqual(lock_probe.entries, 8)
+        self.assertEqual(lock_probe.max_active, 1)
+        self.assertTrue(all(deadline > time.monotonic() for deadline in deadlines))
+
+    def test_invalid_first_timing_does_not_establish_clock_baseline(self):
+        clock = WorkflowIngressClock()
+
+        for headers in (email.message.Message(), workflow_timing_headers(age='NaN')):
+            with self.subTest(headers=headers), self.assertRaises(IngressTimingError):
+                clock.deadline(headers)
+            self.assertIsNone(clock._baseline)
+
+        clock.deadline(workflow_timing_headers())
+        self.assertIsNotNone(clock._baseline)
+
+    def test_expired_first_timing_does_not_establish_clock_baseline(self):
+        clock = WorkflowIngressClock()
+
+        with self.assertRaises(IngressExpired):
+            clock.deadline(workflow_timing_headers(age='10.000'))
+
+        self.assertIsNone(clock._baseline)
+        clock.deadline(workflow_timing_headers())
+        self.assertIsNotNone(clock._baseline)
+
     def test_clock_step_latches_ingress_closed(self):
-        payload = {'command': 'finish_open', 'station': 'Station 1'}
+        self.service.workflow_clock.deadline(workflow_timing_headers())
         with patch.object(self.service.verifier, 'workflow', create=True) as workflow:
             with patch('workflow_timing.time.time', return_value=time.time() - 1):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
-                    self.post_json('/cabinet/workflow', payload)
+                    self.post_json('/cabinet/workflow', {'command': 'finish_open', 'station': 'Station 1'})
                 self.assertEqual(caught.exception.code, 403)
             with self.assertRaises(urllib.error.HTTPError) as caught:
-                self.post_json('/cabinet/workflow', payload)
+                self.post_json('/cabinet/workflow', {'command': 'finish_open', 'station': 'Station 1'})
             self.assertEqual(caught.exception.code, 403)
             workflow.assert_not_called()
 
@@ -1812,6 +2099,7 @@ class NFCBridgeHTTPTests(unittest.TestCase):
 
         controller = SerialMotorController(
             device='/dev/serial/by-id/usb-TapTrack-test-controller',
+            state_path=Path(self.temp_dir.name) / 'motor-state.json',
         )
         self.service.verifier = SuccessfulWorkflowVerifier()
         self.service.motor_controller = controller
@@ -1832,8 +2120,9 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         self.assertIn('recovery is required', payload['motor_dispatch']['error'])
         self.assertIsNone(controller._serial)
 
-    def _fake_workflow_on_serial(self, port, factory=None):
-        controller = SerialMotorController(serial_instance=port, serial_factory=factory)
+    def _fake_workflow_on_serial(self, port, factory=None, bench_mode='open_only'):
+        with patch.dict(os.environ, {'TAPTRACK_MOTOR_BENCH_MODE': bench_mode}):
+            controller = SerialMotorController(serial_instance=port, serial_factory=factory)
         self.service.motor_controller = controller
         self.service.motor_actuation_enabled = True
         self.assertTrue(self.service.recover_motor_controller(
@@ -1913,6 +2202,20 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         self.assertTrue(all(row['status'] == 'FAILED' and not row['command_transmitted']
                             for row in records if row['operation'] == 'CLOSE'))
 
+    def test_four_limit_http_workflow_dispatches_correlated_close(self):
+        serial_port = FakeSerial(bench_mode='four_limits')
+        self._fake_workflow_on_serial(serial_port, bench_mode='four_limits')
+
+        closed = self._finish_bench_workflow('finish_close')
+
+        self.assertEqual(closed['outcome'], 'completed')
+        self.assertTrue(closed['serial_command_sent'])
+        self.assertTrue(closed['close_available'])
+        self.assertEqual(
+            [frame for frame in serial_port.writes if frame.startswith(b'CMD,')],
+            [f'CMD,2,{SESSION},1,2\n'.encode('ascii')],
+        )
+
     def test_interrupted_uuid_open_stays_uncertain_after_communication_reconnect(self):
         interrupted = FakeSerial(command_responses=(response(SESSION, 1, 'ACCEPTED', '1'),))
         reconnected = FakeSerial()
@@ -1980,7 +2283,7 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 400)
         raised.exception.close()
 
-    def test_photo_capture_endpoint_requires_a_valid_django_event_id(self):
+    def test_photo_capture_endpoint_rejects_replayed_kiosk_requests(self):
         class PhotoCapture:
             def __init__(self):
                 self.event_ids = []
@@ -1992,16 +2295,15 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         photo_capture = PhotoCapture()
         self.service.photo_capture = photo_capture
 
-        status, captured = self.post_json('/photo/capture', {'event_id': 714})
-        self.assertEqual(status, 200)
-        self.assertEqual(captured, {'success': True, 'event_id': 714})
-        self.assertEqual(photo_capture.event_ids, [714])
-
         with self.assertRaises(urllib.error.HTTPError) as raised:
-            self.post_json('/photo/capture', {'event_id': True})
-        self.assertEqual(raised.exception.code, 400)
+            self.post_json('/photo/capture', {'event_id': 714})
+        self.assertEqual(raised.exception.code, HTTPStatus.GONE)
+        self.assertEqual(
+            json.loads(raised.exception.read().decode('utf-8')),
+            {'success': False, 'error': 'Photos are captured by live scans.'},
+        )
         raised.exception.close()
-        self.assertEqual(photo_capture.event_ids, [714])
+        self.assertEqual(photo_capture.event_ids, [])
 
     def test_api_scans_returns_events_in_order_and_bounds_limit(self):
         for index in range(205):
