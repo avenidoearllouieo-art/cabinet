@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../services/api.js'
 import PageHeader from '../../components/PageHeader'
-import SummaryCard from '../../components/SummaryCard'
 import DataTable from '../../components/DataTable'
 import StatusBadge from '../../components/StatusBadge'
 import ViewAccessLogModal from '../../components/accesslogs/ViewAccessLogModal.jsx'
@@ -14,7 +13,7 @@ import SearchField from '../../components/SearchField.jsx'
 import { pluralize } from '../../utils/labels.js'
 import StatisticsStrip from '../../components/StatisticsStrip.jsx'
 import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
-import { LogIn, CheckCircle2, AlertCircle, Eye, Trash2, ShieldCheck, MoreHorizontal, Globe, KeyRound, Lock, LogOut, UserPlus, FileSpreadsheet } from 'lucide-react'
+import { Eye, Trash2, ShieldCheck, MoreHorizontal, Globe, KeyRound, Lock, LogOut, UserPlus, FileSpreadsheet } from 'lucide-react'
 
 const formatDate = (value) => {
   if (!value) return 'No date recorded'
@@ -66,8 +65,13 @@ export default function AccessLogs() {
   const [customEnd, setCustomEnd] = useState('')
   const [stats, setStats] = useState(null)
   const [statsError, setStatsError] = useState(false)
-  const [statsLoading, setStatsLoading] = useState(true)
+  const [loadedStatsKey, setLoadedStatsKey] = useState('')
   const [statsRetry, setStatsRetry] = useState(0)
+  const statsRequestKey = `${dateRange}:${customStart}:${customEnd}:${statsRetry}`
+  const customRangeIncomplete = dateRange === 'custom' && (!customStart || !customEnd)
+  const statsLoading = !customRangeIncomplete && loadedStatsKey !== statsRequestKey
+  const visibleStats = customRangeIncomplete ? null : stats
+  const visibleStatsError = !customRangeIncomplete && statsError
   const actionMenuRef = useRef(null)
 
   useEffect(() => {
@@ -133,18 +137,24 @@ export default function AccessLogs() {
   }, [fetchLogs])
 
   useEffect(() => {
-    if (dateRange === 'custom' && (!customStart || !customEnd)) {
-      setStats(null)
-      setStatsError(false)
-      setStatsLoading(false)
-      return
-    }
-    setStatsLoading(true)
+    if (customRangeIncomplete) return
+    let active = true
     api.get('/access-logs/stats/', { params: dateRange === 'custom' ? { range: 'custom', start: customStart, end: customEnd } : { range: dateRange } })
-      .then((response) => { setStats(response.data); setStatsError(false) })
-      .catch(() => { setStats(null); setStatsError(true) })
-      .finally(() => setStatsLoading(false))
-  }, [dateRange, customStart, customEnd, statsRetry])
+      .then((response) => {
+        if (!active) return
+        setStats(response.data)
+        setStatsError(false)
+      })
+      .catch(() => {
+        if (!active) return
+        setStats(null)
+        setStatsError(true)
+      })
+      .finally(() => {
+        if (active) setLoadedStatsKey(statsRequestKey)
+      })
+    return () => { active = false }
+  }, [dateRange, customStart, customEnd, statsRetry, statsRequestKey, customRangeIncomplete])
 
   const handleLogDeleted = async (deletedLogId) => {
     setLogs((existingLogs) => existingLogs.filter((log) => log.id !== deletedLogId))
@@ -370,21 +380,6 @@ export default function AccessLogs() {
     return sorted
   }, [logs, query, statusFilter, roleFilter, accessTypeFilter, dateFilter, sectionFilter, studentFilter, cabinetFilter, stationFilter, actionFilter, photoFilter, sortBy])
 
-  const totalLogs = logs.length
-  const successfulLogins = logs.filter((log) => String(log.status || '').toLowerCase() === 'success').length
-  const failedLogins = logs.filter((log) => resolveResult(log) === 'failed').length
-
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const cabinetUnlocksToday = logs.filter((log) => {
-    if (!log.access_time) return false
-    const logDate = new Date(log.access_time)
-    logDate.setHours(0, 0, 0, 0)
-    const isToday = logDate.getTime() === today.getTime()
-    const isCabinetUnlock = getAccessTypeLabel(log) === 'Cabinet Unlock'
-    return isToday && isCabinetUnlock
-  }).length
-
   function resolveResult(row) {
     const raw = String(row.status || '').toLowerCase()
     if (raw === 'success') return 'success'
@@ -485,13 +480,13 @@ export default function AccessLogs() {
       </div>
       <StatisticsStrip
         loading={statsLoading}
-        error={statsError ? 'Statistics unavailable' : ''}
+        error={visibleStatsError ? 'Statistics unavailable' : ''}
         onRetry={() => setStatsRetry((value) => value + 1)}
         items={[
-          { key: 'successful', label: 'Successful Access', value: stats?.successful_access },
-          { key: 'denied', label: 'Denied Access', value: stats?.denied_access },
-          { key: 'sessions', label: 'Cabinet Sessions', value: stats?.cabinet_sessions },
-          { key: 'users', label: 'Unique Users', value: stats?.unique_users },
+          { key: 'successful', label: 'Successful Access', value: visibleStats?.successful_access },
+          { key: 'denied', label: 'Denied Access', value: visibleStats?.denied_access },
+          { key: 'sessions', label: 'Cabinet Sessions', value: visibleStats?.cabinet_sessions },
+          { key: 'users', label: 'Unique Users', value: visibleStats?.unique_users },
         ]}
       />
 

@@ -29,10 +29,12 @@ export default function PasswordRecoveryHistory() {
   const [pageSize, setPageSize] = useState(10)
   const [selectedRequest, setSelectedRequest] = useState(null)
   const [recoveryStats, setRecoveryStats] = useState(null)
-  const [recoveryStatsLoading, setRecoveryStatsLoading] = useState(true)
+  const [loadedRecoveryStatsKey, setLoadedRecoveryStatsKey] = useState('')
   const [recoveryStatsError, setRecoveryStatsError] = useState(false)
   const [recoveryStatsRange, setRecoveryStatsRange] = useState('30d')
   const [recoveryStatsRetry, setRecoveryStatsRetry] = useState(0)
+  const recoveryStatsRequestKey = `${recoveryStatsRange}:${recoveryStatsRetry}`
+  const recoveryStatsLoading = loadedRecoveryStatsKey !== recoveryStatsRequestKey
   const [statusFilter, setStatusFilter] = useState('')
   const requestKey = `${view}:${page}:${reload}`
   const loading = loadedRequestKey !== requestKey
@@ -65,12 +67,23 @@ export default function PasswordRecoveryHistory() {
   }, [page, reload, view, requestKey, pageSize, search, dateFilter, statusFilter])
 
   useEffect(() => {
-    setRecoveryStatsLoading(true)
+    let active = true
     api.get('/admin/password-recovery-history/', { params: { view: 'stats', range: recoveryStatsRange } })
-      .then((response) => { setRecoveryStats(response.data); setRecoveryStatsError(false) })
-      .catch(() => { setRecoveryStats(null); setRecoveryStatsError(true) })
-      .finally(() => setRecoveryStatsLoading(false))
-  }, [recoveryStatsRange, recoveryStatsRetry])
+      .then((response) => {
+        if (!active) return
+        setRecoveryStats(response.data)
+        setRecoveryStatsError(false)
+      })
+      .catch(() => {
+        if (!active) return
+        setRecoveryStats(null)
+        setRecoveryStatsError(true)
+      })
+      .finally(() => {
+        if (active) setLoadedRecoveryStatsKey(recoveryStatsRequestKey)
+      })
+    return () => { active = false }
+  }, [recoveryStatsRange, recoveryStatsRetry, recoveryStatsRequestKey])
 
   const requestColumns = [
     { key: 'requested_at', label: 'Created', render: formatDate },

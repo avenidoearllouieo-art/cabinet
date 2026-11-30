@@ -101,7 +101,7 @@ describe('Cabinet motor dispatch reporting', () => {
 
 describe('Cabinet real NFC bridge mode', () => {
   it('shows bridge unavailability and never renders mock UID controls', async () => {
-    const fetcher = vi.fn(async (url, options = {}) => {
+    const fetcher = vi.fn(async (url) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         return new Response(JSON.stringify({
