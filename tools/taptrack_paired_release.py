@@ -365,6 +365,8 @@ def validate_tree(root: Path, python: str, run_tests: bool) -> dict:
         fail("Linux staging tests must not be reported as passed by this build tool.")
     if not (root / "cabinet" / "dist" / "index.html").is_file():
         fail("Cabinet production index is missing from the release.")
+    if not (root / "cabinet" / "deploy" / "nginx-workflow-ingress.conf").is_file():
+        fail("Verified Cabinet workflow Nginx include is missing from the release.")
 
     expected_inventory = {
         safe_relative_path(entry["path"]).as_posix(): entry["sha256"]
@@ -577,6 +579,9 @@ def build_candidate(source: Path, output_directory: Path, python: str, suffix: s
                 cabinet_directory,
                 cabinet_environment,
             )
+            nginx_route = payload / "cabinet" / "deploy" / "nginx-workflow-ingress.conf"
+            nginx_route.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(cabinet_directory / "deploy" / "nginx-workflow-ingress.conf", nginx_route)
             node_version = run(["node", "--version"], cabinet_directory, cabinet_environment)
             npm_version = run(["npm", "--version"], cabinet_directory, cabinet_environment)
             vite_version = run(

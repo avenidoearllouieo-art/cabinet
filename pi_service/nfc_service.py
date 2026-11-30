@@ -48,6 +48,23 @@ from workflow_timing import (
 
 BRIDGE_HOST = '127.0.0.1'
 BRIDGE_PORT = 5001
+MOTOR_COMMISSIONING_RUNTIME_MARKER = Path('/run/taptrack-motor-commission.enabled')
+MOTOR_COMMISSIONING_PERSISTENT_MARKER = Path('/etc/taptrack/motor-commission.in-progress')
+
+
+def motor_commissioning_markers() -> tuple[bool, bool]:
+    return (
+        MOTOR_COMMISSIONING_RUNTIME_MARKER.is_file(),
+        MOTOR_COMMISSIONING_PERSISTENT_MARKER.is_file(),
+    )
+
+
+def motor_commissioning_in_progress() -> bool:
+    return any(motor_commissioning_markers())
+
+
+def motor_commissioning_enabled() -> bool:
+    return all(motor_commissioning_markers())
 DJANGO_API_BASE_URL = os.environ.get('TAPTRACK_DJANGO_API_BASE_URL', '').strip().rstrip('/')
 DJANGO_VERIFY_URL = os.environ.get('TAPTRACK_DJANGO_VERIFY_URL') or (
     f'{DJANGO_API_BASE_URL}/verify-nfc/' if DJANGO_API_BASE_URL
@@ -2053,6 +2070,9 @@ class NFCHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus(status_code), payload)
             return
         if path == '/cabinet/workflow':
+            if motor_commissioning_in_progress():
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {'error': 'Cabinet workflows are blocked during motor commissioning.'})
+                return
             try:
                 status_code, payload = self.server.service.verifier.workflow()
                 self._send_json(HTTPStatus(status_code), payload)
@@ -2156,6 +2176,9 @@ class NFCHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.CONFLICT, {'error': sanitize_error(error)})
             return
         if path == '/cabinet/motor-commission':
+            if not motor_commissioning_enabled():
+                self._send_json(HTTPStatus.FORBIDDEN, {'error': 'Motor commissioning is not enabled.'})
+                return
             supplied_tokens = self.headers.get_all(WORKFLOW_PROXY_HEADER, [])
             origins = self.headers.get_all('Origin', [])
             if (
@@ -2206,6 +2229,9 @@ class NFCHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.GONE, {'success': False, 'error': 'Photos are captured by live scans.'})
             return
         if path == '/cabinet/workflow':
+            if motor_commissioning_in_progress():
+                self._send_workflow_json(HTTPStatus.SERVICE_UNAVAILABLE, {'error': 'Cabinet workflows are blocked during motor commissioning.'})
+                return
             supplied_tokens = self.headers.get_all(WORKFLOW_PROXY_HEADER, [])
             origins = self.headers.get_all('Origin', [])
             if (

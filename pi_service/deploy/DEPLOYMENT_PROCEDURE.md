@@ -1,6 +1,6 @@
 # TapTrack NFC/Motor Reliability Release
 
-This version-controlled procedure deploys only the NFC/motor reliability release. It does not modify the Cabinet UI, Cabinet service, Nginx, Labwc autostart, HTTPS origin/certificate, kiosk configuration, or any of the three commissioned environment files. It does not enable actuation, deploy firmware, or roll back to an older controller.
+This version-controlled procedure deploys only the NFC/motor reliability release. It does not modify the Cabinet UI, Cabinet service, Nginx, Labwc autostart, HTTPS origin/certificate, kiosk configuration, or any of the three commissioned environment files. It does not enable actuation, deploy firmware, or roll back to an older controller. The paired-release archive separately carries `cabinet/deploy/nginx-workflow-ingress.conf` for a separately approved install; it does not install or activate Nginx.
 
 ## Verified target
 
@@ -21,6 +21,53 @@ This version-controlled procedure deploys only the NFC/motor reliability release
 - Existing Cabinet URL/certificate: `https://192.168.1.45:5177/`, certificate IP SAN `192.168.1.45`. Nginx listens on `0.0.0.0:5177`; LAN requests require Basic Auth, while a verified loopback HTTPS request returns 200 without Basic Auth. Preserve all of this. The kiosk is launched by `/home/taptrack/.config/labwc/autostart`; there is no kiosk systemd unit.
 
 Never copy `nfc.env.example` over a live file. Preserve the existing nine allowed origins exactly. The example records the confirmed SQLite path, adapter, and four-limit mode for reference only.
+
+## Commissioning and Environment Migration
+
+The verified ingress uses two commissioning markers: the temporary `/run/taptrack-motor-commission.enabled` marker and persistent `/etc/taptrack/motor-commission.in-progress` marker. Normal workflow GET/POST is blocked at both Nginx and the NFC backend when either marker exists. Commissioning commands require both markers, the existing HTTPS/loopback/POST ingress, the protected proxy token and allowed origin, plus the controller's existing recovery and safety checks. The Nginx route clears incoming `Authorization`; remote Cabinet workflow authentication remains unchanged. Ordinary workflow actuation remains disabled by `TAPTRACK_MOTOR_ACTUATION_ENABLED=false`. The commissioning path does not automatically rearm the controller or clear safety recovery.
+
+Both marker files must be root-owned and non-writable by the `taptrack` service account. They must be readable by the Nginx and NFC service identities; use mode `0644` on the marker files and verify parent-directory traversal rather than broadening permissions blindly. The persistent marker is a latch, not a credential.
+
+### Commissioning Entry
+
+Only enter commissioning with explicit operator authorization, the approved detached/test setup and physical safeguards verified, no command in flight, and the controller in its approved recovered state. Keep `TAPTRACK_MOTOR_ACTUATION_ENABLED=false`; the dedicated commissioning endpoint is the only permitted movement path during this window. Apply the approved physical power and personnel-clearance procedure before each intentional movement. Do not edit the live environment, enable normal workflow actuation, or bypass controller recovery to enter this mode.
+
+Create the persistent marker first. If interrupted after this command, normal workflows remain blocked and commissioning commands remain denied:
+
+```bash
+sudo install -o root -g root -m 0644 /dev/null /etc/taptrack/motor-commission.in-progress
+sudo test "$(stat -c '%U:%G:%a' /etc/taptrack/motor-commission.in-progress)" = 'root:root:644'
+```
+
+Verify both Nginx and the NFC service can read the marker, and confirm normal workflows return 503. Only then authorize the temporary commissioning window:
+
+```bash
+sudo install -o root -g root -m 0644 /dev/null /run/taptrack-motor-commission.enabled
+sudo test "$(stat -c '%U:%G:%a' /run/taptrack-motor-commission.enabled)" = 'root:root:644'
+```
+
+The endpoint remains HTTPS-only, loopback-only and POST-only, with existing proxy authorization and controller safety checks. If either marker is missing, commissioning commands return 403. Never create the temporary marker automatically at boot or service start.
+
+### Commissioning Exit And Interruption
+
+Stop issuing commissioning commands, wait for the in-flight response, and independently verify the motor is stationary and no command remains active. Keep normal workflow actuation disabled. Remove the temporary marker first; this immediately disables further commissioning commands while the persistent marker continues blocking normal workflows:
+
+```bash
+sudo rm -- /run/taptrack-motor-commission.enabled
+sudo test -f /etc/taptrack/motor-commission.in-progress
+```
+
+After confirming stationary hardware and no in-flight command, remove the persistent marker last. Then verify commissioning returns 403 and normal Cabinet workflows are available:
+
+```bash
+sudo rm -- /etc/taptrack/motor-commission.in-progress
+```
+
+If entry or exit is interrupted, do not infer the transition completed. Either marker blocks normal workflows; commissioning commands require both. A host reboot clears only `/run`, so the persistent marker continues blocking normal workflows while commissioning remains denied. A service restart preserves both markers. Inspect physical position, pending/fault journal state, and controller recovery requirements; never recreate the temporary marker, clear safety recovery, or rearm automatically. Complete the documented operator recovery before deciding whether to resume commissioning or remove the persistent marker. If an unexpected runtime-only marker remains, keep workflows blocked until motion is confirmed stopped, then remove it as a reviewed cleanup.
+
+The live route references protected `/etc/taptrack/nginx/kiosk-access.conf`, `/etc/taptrack/nginx/workflow-proxy-header.conf`, and `/etc/taptrack/nginx/kiosk.htpasswd` files. Their contents are not in this repository or the retrieved workflow fragment. Preserve the existing files from a trusted protected backup; do not reconstruct or replace them from assumptions. Stop deployment if any is missing. In particular, `kiosk-access.conf` must be retrieved and reviewed before Nginx can be safely validated or activated.
+
+The four-limit confirmation variable was renamed from `TAPTRACK_MOTOR_BENCH_FOUR_LIMITS_CONFIRMED` to `TAPTRACK_MOTOR_FOUR_LIMITS_CONFIRMED`. The code reads only the new name. During a separately approved environment migration, replace the obsolete key with the new key and verify its value is `true` only if all required commissioning evidence remains valid. Do not change the live environment in this release; the flag does not enable actuation by itself, and `TAPTRACK_MOTOR_ACTUATION_ENABLED` must remain `false`.
 
 ## 1. Package on Windows
 
@@ -51,7 +98,7 @@ scp $Archive "taptrack@<pi-host>:/home/taptrack/"
 scp "$Archive.sha256" "taptrack@<pi-host>:/home/taptrack/"
 ```
 
-Record the SHA-256 through a separate trusted channel. The checksum is an integrity check, not a signature. The archive must contain only versioned Pi source. It must not include environment files, SQLite data, journal files, runtime sockets, or Nginx/TLS/auth configuration.
+Record the SHA-256 through a separate trusted channel. The checksum is an integrity check, not a signature. The NFC-only archive must contain only versioned Pi source. It must not include environment files, SQLite data, journal files, runtime sockets, or Nginx/TLS/auth configuration. The paired Cabinet release includes the versioned workflow Nginx include for a separately approved install; it never includes protected access/auth files or reloads Nginx automatically.
 
 ## 2. Pi preflight and protected backups
 
@@ -344,6 +391,8 @@ sudo systemctl show taptrack-nfc.service -p LoadState -p FragmentPath -p DropInP
 ```
 
 A later recovery requires a reviewed transaction-aware release and a separate operator approval. Unmasking or starting the NFC service is not part of rollback. Never enable motor actuation as a rollback or recovery step.
+
+During commissioning recovery, use the two-marker exit order above: remove the temporary marker first, keep the persistent marker until motor power is isolated, motion stopped, no command is in flight, and recovery records are complete, then remove the persistent marker. A reboot clears only the temporary marker and is not a commissioning cleanup or recovery action.
 
 ## Dependencies and verification boundary
 

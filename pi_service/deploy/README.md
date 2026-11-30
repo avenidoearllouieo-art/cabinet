@@ -47,4 +47,10 @@ sudo -u taptrack env PYTHONPATH="$RELEASE_DIR/pi_service" \
 
 Authenticated Cabinet commissioning is available only at the kiosk origin URL `https://192.168.1.45:5177/?commission=1`. It is authenticated by Nginx and the existing kiosk workflow ingress. It sends one direct motor command without creating a member session or motor-action workflow record. Keep actuation false and motor power isolated until emergency-stop recovery is approved.
 
+The verified Nginx include and backend use both `/run/taptrack-motor-commission.enabled` and the root-owned `/etc/taptrack/motor-commission.in-progress` marker. Either marker blocks normal workflow GET/POST; commissioning commands require both. Service restart preserves both markers. Host reboot clears only `/run`, so workflows remain blocked while commissioning commands are denied. Never recreate the temporary marker automatically, rearm motors, or clear safety recovery. Follow the entry, two-step exit, and interrupted-transition procedures in [DEPLOYMENT_PROCEDURE.md](DEPLOYMENT_PROCEDURE.md).
+
+The retrieved route depends on protected `kiosk-access.conf`, `workflow-proxy-header.conf`, and `kiosk.htpasswd` files under `/etc/taptrack/nginx/`. They are not included here; preserve trusted live backups and stop if any is missing. The paired release packages the versioned workflow include but never overwrites protected files or reloads Nginx.
+
+The four-limit confirmation key migrated from `TAPTRACK_MOTOR_BENCH_FOUR_LIMITS_CONFIRMED` to `TAPTRACK_MOTOR_FOUR_LIMITS_CONFIRMED`. The old key is ignored. This documentation does not authorize changing the commissioned environment; keep `TAPTRACK_MOTOR_ACTUATION_ENABLED=false`.
+
 Never use broad `unittest discover` or run `test_esp32_handshake.py`; that diagnostic opens physical COM7. Tests prove mocked software behavior only. The actual deployment procedure requires actuation false, the controller disarmed, preserved pending/fault state, the expected journal path and ownership, and an unchanged Cabinet service before sign-off.

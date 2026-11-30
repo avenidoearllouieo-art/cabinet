@@ -1295,6 +1295,59 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         with urllib.request.urlopen(request) as response:
             return response.status, json.loads(response.read().decode('utf-8'))
 
+    def test_commissioning_marker_transitions_fail_closed_across_restart_and_reboot(self):
+        self.service.verifier.workflow = lambda command=None, station=None: (200, {})
+        phases = (
+            ((True, True), HTTPStatus.SERVICE_UNAVAILABLE),
+            ((True, True), HTTPStatus.SERVICE_UNAVAILABLE),  # Service restart: both markers remain.
+            ((False, True), HTTPStatus.SERVICE_UNAVAILABLE),  # Host reboot: runtime marker is gone.
+            ((True, False), HTTPStatus.SERVICE_UNAVAILABLE),  # Interrupted entry: runtime marker alone.
+            ((False, False), HTTPStatus.OK),  # Normal exit after motion has stopped.
+        )
+        for markers, expected_workflow_status in phases:
+            with self.subTest(markers=markers), patch('nfc_service.motor_commissioning_markers', return_value=markers):
+                try:
+                    status, _ = self.post_json(
+                        '/cabinet/workflow',
+                        {'command': 'finish_open', 'station': 'Station 1'},
+                    )
+                except urllib.error.HTTPError as error:
+                    status = error.code
+                self.assertEqual(status, expected_workflow_status)
+
+                request = urllib.request.Request(
+                    self.url + '/cabinet/motor-commission',
+                    data=b'{}',
+                    headers={'Content-Type': 'application/json'},
+                    method='POST',
+                )
+                with self.assertRaises(urllib.error.HTTPError) as commission_error:
+                    urllib.request.urlopen(request)
+                self.assertEqual(commission_error.exception.code, HTTPStatus.FORBIDDEN)
+
+    def test_commissioning_requires_both_markers_before_existing_authorization_checks(self):
+        with patch('nfc_service.motor_commissioning_markers', return_value=(True, False)):
+            request = urllib.request.Request(
+                self.url + '/cabinet/motor-commission',
+                data=b'{}',
+                headers={'Content-Type': 'application/json'},
+                method='POST',
+            )
+            with self.assertRaises(urllib.error.HTTPError) as commission_error:
+                urllib.request.urlopen(request)
+            self.assertEqual(commission_error.exception.code, HTTPStatus.FORBIDDEN)
+
+        with patch('nfc_service.motor_commissioning_markers', return_value=(True, True)):
+            request = urllib.request.Request(
+                self.url + '/cabinet/motor-commission',
+                data=b'{}',
+                headers={'Content-Type': 'application/json'},
+                method='POST',
+            )
+            with self.assertRaises(urllib.error.HTTPError) as authorization_error:
+                urllib.request.urlopen(request)
+            self.assertEqual(authorization_error.exception.code, HTTPStatus.FORBIDDEN)
+
     def test_bridge_binds_to_loopback_default_and_has_expected_port(self):
         self.assertEqual(BRIDGE_HOST, '127.0.0.1')
         self.assertEqual(BRIDGE_PORT, 5001)

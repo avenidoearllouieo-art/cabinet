@@ -79,6 +79,8 @@ class ProxyTests(unittest.TestCase):
         password_file = self.root / 'kiosk.htpasswd'
         password_file.write_bytes(b'fixture:' + hashed + b'\n')
         self.auth = 'Basic ' + base64.b64encode(f'fixture:{password}'.encode()).decode()
+        self.runtime_marker = self.root / 'motor-commission.enabled'
+        self.persistent_marker = self.root / 'motor-commission.in-progress'
         token_file = self.root / 'workflow-header.conf'
         token_file.write_text(f'proxy_set_header {nfc_service.WORKFLOW_PROXY_HEADER} {fixtures.TEST_WORKFLOW_PROXY_TOKEN};\n',
                               encoding='ascii')
@@ -88,6 +90,12 @@ class ProxyTests(unittest.TestCase):
         route = route.replace(':5001/', f':{port}/')
         route = route.replace('/etc/taptrack/nginx/kiosk.htpasswd', f'"{password_file.as_posix()}"')
         route = route.replace('/etc/taptrack/nginx/workflow-proxy-header.conf', f'"{token_file.as_posix()}"')
+        route = route.replace('/run/taptrack-motor-commission.enabled', self.runtime_marker.as_posix())
+        route = route.replace('/etc/taptrack/motor-commission.in-progress', self.persistent_marker.as_posix())
+        route = route.replace(
+            'include /etc/taptrack/nginx/kiosk-access.conf;',
+            f'satisfy all; auth_basic "TapTrack Cabinet"; auth_basic_user_file "{password_file.as_posix()}";',
+        )
         (self.root / 'workflow.conf').write_text(route)
         template = (DEPLOY / 'nginx.conf').read_text()
         location = 'location ^~ /nfc-bridge/ {'
@@ -150,8 +158,8 @@ http {{
             self.process.terminate()
             self.process.wait(timeout=10)
 
-    def post(self, path='/nfc-bridge/cabinet/workflow', *, auth=True, tls=True, extra=None, buffer_for=0):
-        body = json.dumps({'command': 'finish_open', 'station': 'Station 1'}).encode()
+    def post(self, path='/nfc-bridge/cabinet/workflow', *, auth=True, tls=True, extra=None, buffer_for=0, payload=None):
+        body = json.dumps(payload or {'command': 'finish_open', 'station': 'Station 1'}).encode()
         headers = {'Origin': self.origin, 'Content-Type': 'application/json', 'Content-Length': str(len(body))}
         if auth:
             headers['Authorization'] = self.auth
@@ -177,6 +185,40 @@ http {{
 
     def command_count(self):
         return sum(frame.startswith(b'CMD,') for frame in self.serial.writes)
+
+    def test_persistent_marker_blocks_workflows_after_reboot_and_exit_is_two_phase(self):
+        self.persistent_marker.touch()
+        self.assertEqual(self.post()[0], 503)
+        self.assertEqual(self.post(path='/nfc-bridge/cabinet/motor-commission')[0], 403)
+
+        self.runtime_marker.touch()
+        self.assertEqual(self.post()[0], 503)
+        self.runtime_marker.unlink()
+        self.assertEqual(self.post()[0], 503)
+        self.assertEqual(self.post(path='/nfc-bridge/cabinet/motor-commission')[0], 403)
+
+        self.persistent_marker.unlink()
+        self.assertEqual(self.post()[0], 200)
+        self.assertEqual(self.post(path='/nfc-bridge/cabinet/motor-commission')[0], 403)
+
+    def test_commissioning_requires_both_markers_and_never_forwards_authorization(self):
+        self.persistent_marker.touch()
+        commission = {
+            'station': 'Station 1',
+            'action': 'OPEN',
+            'profile': 'conservative',
+        }
+        self.assertEqual(self.post(path='/nfc-bridge/cabinet/motor-commission', payload=commission)[0], 403)
+
+        self.runtime_marker.touch()
+        with patch.object(nfc_service, 'motor_commissioning_markers', return_value=(True, True)):
+            status, _ = self.post(
+                path='/nfc-bridge/cabinet/motor-commission',
+                payload=commission,
+                extra={'Authorization': self.auth},
+            )
+        self.assertEqual(status, 200)
+        self.assertNotIn('Authorization', self.seen[-1])
 
     def test_fresh_authenticated_request_overwrites_spoofed_headers_and_dispatches_once(self):
         spoofed = {
