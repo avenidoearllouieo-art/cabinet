@@ -34,6 +34,7 @@ from .models import (
     PasswordRecoveryAuditEvent,
     CabinetLocation,
 )
+from .cabinet_reconciliation import is_recovery_event, RECOVERY_ACTION
 from .cabinet_session_maintenance import (
     CONFIRMATION_PHRASE,
     SessionMaintenanceError,
@@ -856,6 +857,22 @@ class CabinetEventAdmin(admin.ModelAdmin):
     ordering = ('-timestamp',)
     readonly_fields = ('timestamp',)
     date_hierarchy = 'timestamp'
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and is_recovery_event(obj):
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and is_recovery_event(obj):
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        if queryset.filter(event_type=CabinetEvent.EventTypeChoices.MAINTENANCE,
+                           details__action=RECOVERY_ACTION).exists():
+            raise PermissionDenied('Cabinet reconciliation audit records cannot be deleted here.')
+        super().delete_queryset(request, queryset)
 
 
 @admin.register(PasswordResetRequest)

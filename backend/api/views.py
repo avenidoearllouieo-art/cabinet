@@ -47,6 +47,10 @@ import secrets
 
 from .models import Section, User, Activity, ActivityAttachment, Submission, SubmissionAttachment, ActivityDiscussion, ActivityDiscussionAttachment, AccessLog, AccessLogPhoto, CabinetSession, CabinetEvent, Notification, TemporaryUpload, MultipartUploadSession, ActivityAnnouncement
 from .models import PasswordResetRequest, PasswordRecoveryAuditEvent, NFCEnrollmentSession, PrivilegedUserAuditEvent, CabinetLocation, CabinetSessionAttendance
+from .cabinet_reconciliation import (
+    ReconciliationRequest, ReconciliationConflict, preview as recovery_preview,
+    reconcile, recovery_events, history_item, is_recovery_event,
+)
 from .student_import import (
     MAX_IMPORT_FILE_BYTES,
     MAX_IMPORT_ROWS,
@@ -2911,6 +2915,22 @@ class CabinetSessionViewSet(viewsets.ReadOnlyModelViewSet):
             omit_response_fields(response.data, {'uid', 'nfc_uid'})
         return response
 
+    @action(detail=False, methods=['get', 'post'], url_path='recovery',
+            permission_classes=[IsAuthenticated, IsAdminRole], parser_classes=[JSONParser])
+    def recovery(self, request):
+        if request.method == 'GET':
+            return Response({
+                'sessions': recovery_preview(),
+                'history': [history_item(event) for event in recovery_events().order_by('-timestamp', '-pk')[:50]],
+            })
+        serializer = ReconciliationRequest(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            event = reconcile(serializer.validated_data, request.user)
+        except ReconciliationConflict as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_409_CONFLICT)
+        return Response({'recovery': history_item(event)}, status=status.HTTP_201_CREATED)
+
     @action(detail=False, methods=['get'], url_path='station-status')
     def station_status(self, request):
         station_names = list(dict.fromkeys(settings.TAPTRACK_CABINET_STATIONS))
@@ -3413,6 +3433,11 @@ class CabinetEventViewSet(
     search_fields = ['user__first_name', 'user__last_name', 'event_type']
     ordering_fields = ['timestamp']
     ordering = ['-timestamp']
+
+    def perform_destroy(self, instance):
+        if is_recovery_event(instance):
+            raise PermissionDenied('Cabinet reconciliation audit records cannot be deleted here.')
+        super().perform_destroy(instance)
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
