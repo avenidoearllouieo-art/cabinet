@@ -7,6 +7,7 @@ import DeleteCabinetEventModal from '../../components/cabinetevents/DeleteCabine
 import SearchField from '../../components/SearchField.jsx'
 import Modal from '../../components/Modal.jsx'
 import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
+import CabinetRecovery from './CabinetRecovery.jsx'
 
 export default function CabinetEvents() {
   const [events, setEvents] = useState([])
@@ -59,11 +60,13 @@ export default function CabinetEvents() {
     return () => window.clearTimeout(timeoutId)
   }, [fetchEvents])
 
-  useEffect(() => {
-    api.get('/cabinet-sessions/stats/', { params: { range: dateFilter ? '30d' : 'today' } })
+  const fetchStats = useCallback(() => {
+    return api.get('/cabinet-sessions/stats/', { params: { range: dateFilter ? '30d' : 'today' } })
       .then((response) => setSessionStats(response.data))
       .catch(() => setSessionStats({ active_sessions: 0, completed_sessions: 0, average_completed_duration_seconds: 0, sessions_pending_closing_attendance: 0 }))
   }, [dateFilter])
+
+  useEffect(() => { void fetchStats() }, [fetchStats])
 
   const handleEventDeleted = async (deletedEventId) => {
     setEvents((existingEvents) => existingEvents.filter((event) => event.id !== deletedEventId))
@@ -105,9 +108,9 @@ export default function CabinetEvents() {
     { key: 'closed_by', label: 'Closed by', className: 'w-[15%]', render: (_value, row) => row.closed_by?.length ? formatParticipants(row.closed_by) : (row.status === 'open' ? 'Not closed yet' : 'Identity not recorded') },
     { key: 'opened_at', label: 'Opening time', className: 'w-[12%]', render: (value) => formatTimestamp(value) },
     { key: 'closed_at', label: 'Closing time', className: 'w-[12%]', render: (value, row) => formatTimestamp(value, row.status === 'open' ? 'Session still active' : 'Not recorded') },
-    { key: 'duration_seconds', label: 'Duration', className: 'w-[8%]', render: formatDuration },
+    { key: 'duration_seconds', label: 'Duration', className: 'w-[8%]', render: (value, row) => formatDuration(row.status === 'closed' && !row.closed_at ? null : value) },
     { key: 'participant_count', label: 'Participants', className: 'w-[8%]' },
-    { key: 'status', label: 'Status', className: 'w-[8%]', render: (value) => <StatusBadge status={value === 'open' ? 'Active' : 'Completed'} label={value === 'open' ? 'Active' : 'Completed'} /> },
+    { key: 'status', label: 'Status', className: 'w-[8%]', render: (value, row) => <StatusBadge status={value === 'open' ? 'Active' : row.closed_at ? 'Completed' : 'Unknown'} label={value === 'open' ? 'Active' : row.closed_at ? 'Completed' : 'Closed (unverified)'} /> },
     {
       key: 'actions', label: 'Actions', className: 'w-[12%]',
       render: (_value, row) => (
@@ -124,6 +127,8 @@ export default function CabinetEvents() {
         title="Cabinet Sessions Management"
         description="Monitor complete cabinet usage sessions and preserve raw access events separately."
       />
+
+      <CabinetRecovery onRecovered={() => { void fetchEvents(); void fetchStats() }} />
 
       <section className="grid grid-cols-2 divide-x divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white py-3 shadow-sm sm:grid-cols-4 sm:divide-y-0" aria-label="Cabinet session statistics">
         {[
@@ -170,7 +175,7 @@ export default function CabinetEvents() {
               <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1) }} className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700">
                 <option value="all">All statuses</option>
                 <option value="open">Active</option>
-                <option value="closed">Completed</option>
+                <option value="closed">Closed (including reconciled)</option>
               </select>
             </label>
             <label>
@@ -256,7 +261,7 @@ export default function CabinetEvents() {
               <div><dt className="text-slate-500">Pending attendance</dt><dd>{selectedEvent.pending_attendance_count}</dd></div>
               <div><dt className="text-slate-500">Motor command</dt><dd>{selectedEvent.motor_command_outcome}</dd></div>
               <div><dt className="text-slate-500">Physical movement</dt><dd>{selectedEvent.physical_movement_status}</dd></div>
-              <div><dt className="text-slate-500">Duration</dt><dd>{formatDuration(selectedEvent.duration_seconds)}</dd></div>
+              <div><dt className="text-slate-500">Duration</dt><dd>{formatDuration(selectedEvent.status === 'closed' && !selectedEvent.closed_at ? null : selectedEvent.duration_seconds)}</dd></div>
             </dl>
 
             <section>
