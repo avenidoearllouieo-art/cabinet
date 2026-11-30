@@ -2,6 +2,7 @@ import email.message
 import json
 import hashlib
 import http.client
+import io
 from uuid import UUID
 import os
 import sqlite3
@@ -15,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_motor_controller import FakeSerial, SerialFactory, SESSION, response
 
@@ -1762,6 +1763,59 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         self.assertEqual(scan['status'], 'registered')
         self.assertEqual(self.service.verifier.calls, ['NORMAL-CARD'])
         self.assertEqual(self.service.motor_controller.calls, [])
+
+    def test_rejected_post_discards_only_declared_body_bytes(self):
+        handler = NFCHandler.__new__(NFCHandler)
+        handler.headers = email.message.Message()
+        handler.headers['Content-Length'] = '4'
+        handler.rfile = io.BytesIO(b'junkNEXT')
+        handler.connection = Mock()
+        handler.connection.gettimeout.return_value = None
+        handler._discard_rejected_post_body()
+        self.assertEqual(handler.rfile.read(), b'NEXT')
+        self.assertTrue(handler.close_connection)
+        self.assertTrue(handler._post_body_read_started)
+        handler.connection.settimeout.assert_called_with(None)
+
+    def test_rejected_post_does_not_drain_ambiguous_or_oversized_bodies(self):
+        for headers in (
+            [],
+            [('Content-Length', '4'), ('Content-Length', '4')],
+            [('Content-Length', '4097')],
+            [('Content-Length', '-1')],
+            [('Content-Length', '4'), ('Transfer-Encoding', 'chunked')],
+            [('Content-Length', '4'), ('Expect', '100-continue')],
+        ):
+            with self.subTest(headers=headers):
+                handler = NFCHandler.__new__(NFCHandler)
+                handler.headers = email.message.Message()
+                for name, value in headers:
+                    handler.headers[name] = value
+                handler.rfile = io.BytesIO(b'junk')
+                handler.connection = Mock()
+                handler._discard_rejected_post_body()
+                self.assertEqual(handler.rfile.tell(), 0)
+                self.assertTrue(handler.close_connection)
+                handler.connection.settimeout.assert_not_called()
+
+    def test_rejected_partial_post_is_bounded_and_never_dispatches(self):
+        # Send only one byte of a declared body. The server must not wait
+        # indefinitely for an unauthorized caller to finish transmitting.
+        connection = http.client.HTTPConnection(*self.server.server_address, timeout=3)
+        try:
+            with patch.object(self.service.verifier, 'workflow', create=True) as workflow, \
+                    patch.object(NFCHandler, '_read_json_body', side_effect=AssertionError('Rejected body parsed')):
+                connection.putrequest('POST', '/cabinet/workflow')
+                connection.putheader('Content-Type', 'application/json')
+                connection.putheader('Content-Length', '32')
+                connection.endheaders(b'{')
+                with connection.getresponse() as response:
+                    self.assertEqual(response.status, 403)
+                    self.assertIn('authorized kiosk ingress', json.load(response)['error'])
+                workflow.assert_not_called()
+            self.assertEqual(self.store.list_motor_actions(), [])
+        finally:
+            connection.close()
 
     def test_workflow_post_rejects_unauthorized_callers_before_using_device_identity(self):
         payload = {'command': 'finish_open', 'station': 'Station 1'}
