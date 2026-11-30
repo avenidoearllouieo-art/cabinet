@@ -475,6 +475,41 @@ describe('Cabinet real NFC bridge mode', () => {
     expect(fetcher.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
+  it.each([
+    ['released qualified OPEN', false, {}, true],
+    ['held qualified OPEN', true, {}, false],
+    ['unqualified NC fault', false, { 'Station 1': { code: 'LIMIT_INPUT_OPEN', endpoint: 'OPEN', reason: 'Inspect NC circuit' } }, false],
+  ])('normal CLOSE selection respects %s', async (_case, held, blocked, allowed) => {
+    const session = { id: 32, station: 'Station 1', status: 'open', workflow_state: 'idle', opened_by: [], closed_by: [] }
+    const fetcher = vi.fn(async (url, options = {}) => {
+      if (options.method === 'POST') throw new Error('Unexpected write during selection test')
+      const path = String(url)
+      if (path.endsWith('/cabinet/workflow')) return new Response(JSON.stringify({
+        mode: 'hardware', cabinet_name: 'Cabinet 1', stations: [{ name: 'Station 1', status: 'occupied', session }],
+      }), { status: 200 })
+      if (path.endsWith('/nfc/status')) return new Response(JSON.stringify({
+        service: 'ready', reader_connected: true, motor: {
+          mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true,
+          safety_recovery_required: false, bench_mode: 'four_limits', close_available: true,
+          stop_latched: false, limit_abort_latched: false, blocked_stations: blocked,
+          endpoint_stops: Object.keys(blocked).length ? {} : { 'Station 1': 'OPEN' },
+          open_inputs: { 'Station 1': held }, close_inputs: { 'Station 1': false },
+        },
+      }), { status: 200 })
+      if (path.includes('/api/scans')) return new Response(JSON.stringify({ events: [], next_cursor: 0, has_more: false }), { status: 200 })
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const user = userEvent.setup()
+    render(<App />)
+    const homeClose = await screen.findByRole('button', { name: /CLOSE CABINET/i })
+    await waitFor(() => expect(homeClose.disabled).toBe(false))
+    await user.click(homeClose)
+    const button = await screen.findByRole('button', { name: allowed ? 'CLOSE STATION 1' : /MOVEMENT RESTRICTED|SAFETY RECOVERY REQUIRED/ })
+    expect(button.disabled).toBe(!allowed)
+    expect(fetcher.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+  })
+
   it('shows actual station and controller state without claiming unreported physical position', async () => {
     const activeSession = {
       id: 32,

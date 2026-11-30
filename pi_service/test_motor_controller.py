@@ -330,7 +330,18 @@ class SerialMotorControllerTests(unittest.TestCase):
         self.assertIsNone(state['last_completed_transaction'])
         self.assertEqual(sum(frame.startswith(b'CMD,') for frame in serial_port.writes), 1)
         serial_port.command_responses = None
+        # The worker polls while the operator still holds the endpoint switch.
+        with controller._lock:
+            self.assertTrue(controller._connect_locked())
+        self.assertEqual(controller.status_snapshot()['endpoint_stops'], {'Station 1': 'OPEN'})
+        self.assertNotIn('Station 1', controller.status_snapshot()['blocked_stations'])
         inhibited = controller.command('Station 1', 'OPEN')
+        held = controller.command('Station 1', 'CLOSE')
+        self.assertEqual(held.outcome, MotorOutcome.REJECTED)
+        self.assertFalse(held.command_transmitted)
+        serial_port.open_inputs[0] = False
+        with controller._lock:
+            self.assertTrue(controller._connect_locked())
         reversed_direction = controller.command('Station 1', 'CLOSE')
         self.assertEqual(inhibited.outcome, MotorOutcome.REJECTED)
         self.assertFalse(inhibited.command_transmitted)
@@ -338,6 +349,59 @@ class SerialMotorControllerTests(unittest.TestCase):
         self.assertEqual(reversed_direction.transaction_id, 2)
         self.assertNotIn('Station 1', controller.status_snapshot()['blocked_stations'])
         self.assertEqual(sum(frame.startswith(b'CMD,') for frame in serial_port.writes), 2)
+
+    def test_reopened_endpoint_after_observed_release_is_a_new_fault(self):
+        for station, action, command, input_name, index in (
+            ('Station 1', 'OPEN', '1', 'open_inputs', 0),
+            ('Station 2', 'CLOSE', '4', 'close_inputs', 1),
+        ):
+            for poll_before_command in (True, False):
+                with self.subTest(station=station, poll=poll_before_command):
+                    serial_port = FakeSerial(bench_mode='four_limits')
+                    controller = self.four_limit_controller(serial_port)
+                    self.arm_for_bench_test(controller)
+                    serial_port.command_responses = (
+                        response(SESSION, 1, 'ACCEPTED', command),
+                        response(SESSION, 1, 'BUSY', command),
+                        response(SESSION, 1, 'ABORTED', command, 'TARGET_LIMIT_OPEN'),
+                    )
+                    self.assertEqual(controller.command(station, action).outcome, MotorOutcome.UNCERTAIN)
+                    serial_port.command_responses = None
+                    inputs = getattr(serial_port, input_name)
+                    inputs[index] = False
+                    with controller._lock:
+                        self.assertTrue(controller._connect_locked())
+                    inputs[index] = True
+                    if poll_before_command:
+                        with controller._lock:
+                            self.assertTrue(controller._connect_locked())
+                    reverse = 'CLOSE' if action == 'OPEN' else 'OPEN'
+                    result = controller.command(station, reverse)
+                    self.assertEqual(result.outcome, MotorOutcome.REJECTED)
+                    self.assertFalse(result.command_transmitted)
+                    inputs[index] = False
+                    with controller._lock:
+                        self.assertTrue(controller._connect_locked())
+                    self.assertIn(station, controller.status_snapshot()['blocked_stations'])
+                    self.assertFalse(controller.command(station, reverse).command_transmitted)
+                    self.assertEqual(sum(frame.startswith(b'CMD,') for frame in serial_port.writes), 1)
+
+    def test_unqualified_limit_still_blocks_both_directions(self):
+        serial_port = FakeSerial(bench_mode='four_limits')
+        controller = self.four_limit_controller(serial_port)
+        self.arm_for_bench_test(controller)
+        serial_port.open_inputs[0] = True
+        with controller._lock:
+            self.assertTrue(controller._connect_locked())
+        serial_port.open_inputs[0] = False
+        with controller._lock:
+            self.assertTrue(controller._connect_locked())
+        self.assertIn('Station 1', controller.status_snapshot()['blocked_stations'])
+        self.assertEqual(controller.status_snapshot()['endpoint_stops'], {})
+        for action in ('OPEN', 'CLOSE'):
+            result = controller.command('Station 1', action)
+            self.assertEqual(result.outcome, MotorOutcome.REJECTED)
+            self.assertFalse(result.command_transmitted)
 
     def test_motion_timeout_is_uncertain_persisted_and_never_replayed(self):
         serial_port = FakeSerial(bench_mode='four_limits', command_responses=(

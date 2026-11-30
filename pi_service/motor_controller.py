@@ -182,6 +182,7 @@ class SerialMotorController:
             if (
                 not isinstance(state.get('station_positions'), dict)
                 or not isinstance(state.get('station_faults'), dict)
+                or not isinstance(state.get('endpoint_stops'), dict)
                 or not isinstance(state.get('clean_shutdown'), bool)
                 or (state.get('pending_movement') is not None and not isinstance(state.get('pending_movement'), dict))
                 or (state.get('unresolved_safety_fault') is not None and not isinstance(state.get('unresolved_safety_fault'), dict))
@@ -202,6 +203,7 @@ class SerialMotorController:
             'clean_shutdown': False,
             'station_positions': {},
             'station_faults': {},
+            'endpoint_stops': {},
             'last_completed_transaction': None,
             'esp32_last_transaction': None,
             'pending_movement': None,
@@ -315,6 +317,36 @@ class SerialMotorController:
     @staticmethod
     def _action_for_command(command: str) -> str:
         return {'1': 'OPEN', '2': 'CLOSE', '3': 'OPEN', '4': 'CLOSE'}.get(command, 'unknown-direction')
+
+    def _qualified_endpoint(self, station: str, session: str | None) -> str | None:
+        # Only a correlated TARGET_LIMIT_OPEN response creates this record.
+        # A legacy LIMIT_INPUT_OPEN fault is never reclassified automatically.
+        if self.bench_mode != 'four_limits' or session is None:
+            return None
+        record = self._state.get('endpoint_stops', {}).get(station)
+        if (isinstance(record, dict) and record.get('esp32_session') == session
+                and record.get('action') in ('OPEN', 'CLOSE')):
+            return record['action']
+        return None
+
+    def _held_qualified_endpoint(self, station: str, session: str | None) -> str | None:
+        endpoint = self._qualified_endpoint(station, session)
+        record = self._state.get('endpoint_stops', {}).get(station, {})
+        return endpoint if endpoint and record.get('release_observed') is not True else None
+
+    def _observe_endpoint_releases(self, safety: dict, session: str) -> bool:
+        # Keep the directional inhibit, but stop exempting an input from fault
+        # detection once its release has been observed in this ESP32 session.
+        endpoints = dict(self._state.get('endpoint_stops') or {})
+        for station in ('Station 1', 'Station 2'):
+            endpoint = self._held_qualified_endpoint(station, session)
+            if endpoint and safety['motion'] == 'IDLE':
+                inputs = safety['open_inputs'] if endpoint == 'OPEN' else safety.get('close_inputs', {})
+                if inputs.get(station) is False:
+                    endpoints[station] = {**endpoints[station], 'release_observed': True}
+        if endpoints == self._state.get('endpoint_stops', {}):
+            return True
+        return self._persist_state(endpoint_stops=endpoints)
 
     def _block_station_for_limit(
         self,
@@ -453,8 +485,16 @@ class SerialMotorController:
                 and self._resume_safety.get('open_inputs') == safety['open_inputs']
                 and self._resume_safety.get('close_inputs') == safety.get('close_inputs')
             )
+            if not self._observe_endpoint_releases(safety, session):
+                resume_continuity = False
+                self._latch('Could not persist endpoint release; controller remains disarmed.',
+                            fault_code='STATE_PERSISTENCE_FAILED')
             for station, is_open in safety['open_inputs'].items():
-                if is_open:
+                qualified = (not self._unknown and not safety['stop_latched']
+                             and not safety['limit_abort_latched']
+                             and self._held_qualified_endpoint(station, session) == 'OPEN'
+                             and not safety.get('close_inputs', {}).get(station))
+                if is_open and not qualified:
                     reason = (
                         f'{station} OPEN limit input {self._limit_gpio(station)} is open; '
                         'target may be reached or the NC circuit may be broken.'
@@ -464,7 +504,11 @@ class SerialMotorController:
                         self._fault_code = 'STATE_PERSISTENCE_FAILED'
                         self._recovery_reason = 'Could not persist limit status; controller remains disarmed.'
             for station, is_open in safety.get('close_inputs', {}).items():
-                if is_open:
+                qualified = (not self._unknown and not safety['stop_latched']
+                             and not safety['limit_abort_latched']
+                             and self._held_qualified_endpoint(station, session) == 'CLOSE'
+                             and not safety['open_inputs'].get(station))
+                if is_open and not qualified:
                     reason = (
                         f'{station} CLOSE limit input is open; '
                         'target may be reached or the NC circuit may be broken.'
@@ -566,6 +610,10 @@ class SerialMotorController:
             'physical_movement_verified': False,
             'fault_code': self._fault_code,
             'blocked_stations': dict(self._state.get('station_faults') or {}),
+            'endpoint_stops': {
+                station: endpoint for station in ('Station 1', 'Station 2')
+                if (endpoint := self._qualified_endpoint(station, self._session_id)) is not None
+            },
             'persistent_state': {
                 'path': str(self.state_path),
                 'load_status': self._startup_state_condition,
@@ -651,6 +699,32 @@ class SerialMotorController:
                                         error=self._recovery_reason)
                 if safety['motion'] != 'IDLE' or safety['last_transaction'] != transaction_id - 1:
                     raise _ProtocolError('ESP32 motion or transaction history changed; operator recovery is required.')
+                if not self._observe_endpoint_releases(safety, self._session_id):
+                    self._latch('Could not persist endpoint release; controller remains disarmed.',
+                                fault_code='STATE_PERSISTENCE_FAILED')
+                    return self._result(station, normalized_action, command, MotorOutcome.REJECTED,
+                                        error=self._recovery_reason)
+                endpoint = self._qualified_endpoint(station, self._session_id)
+                if endpoint is not None:
+                    held_endpoint = self._held_qualified_endpoint(station, self._session_id)
+                    for direction, inputs in (('OPEN', safety['open_inputs']),
+                                              ('CLOSE', safety.get('close_inputs', {}))):
+                        if inputs.get(station) and direction != held_endpoint:
+                            reason = f'{station} {direction} limit input opened unexpectedly after an endpoint stop; inspect the NC circuit.'
+                            if not self._block_station_for_limit(station, reason, action=direction):
+                                self._latch('Could not persist limit status; controller remains disarmed.',
+                                            fault_code='STATE_PERSISTENCE_FAILED')
+                            return self._result(station, normalized_action, command, MotorOutcome.REJECTED,
+                                                error=self._recovery_reason if self._unknown else reason)
+                if endpoint is not None and (
+                    endpoint == normalized_action
+                    or safety['open_inputs'][station]
+                    or safety.get('close_inputs', {}).get(station)
+                ):
+                    return self._result(
+                        station, normalized_action, command, MotorOutcome.REJECTED,
+                        error='ENDPOINT_REVERSE_REQUIRED: release both station limits and select the opposite direction.',
+                    )
                 target_inputs = safety['open_inputs'] if normalized_action == 'OPEN' else safety.get('close_inputs')
                 if target_inputs and target_inputs[station]:
                     if self.bench_mode == 'four_limits':
@@ -700,7 +774,10 @@ class SerialMotorController:
                     station=station,
                 )
                 if outcome == MotorOutcome.COMPLETED:
+                    endpoints = dict(self._state.get('endpoint_stops') or {})
+                    endpoints.pop(station, None)
                     persisted = self._persist_state(
+                        endpoint_stops=endpoints,
                         last_completed_transaction=transaction_id,
                         esp32_last_transaction=transaction_id,
                         pending_movement=None,
@@ -830,6 +907,7 @@ class SerialMotorController:
                     esp32_last_transaction=last_transaction_id,
                     pending_movement=None,
                     station_faults={},
+                    endpoint_stops={},
                     unresolved_safety_fault=None,
                 ):
                     raise _ProtocolError('Persistent motor state could not be saved; controller remains disarmed.')
@@ -1084,8 +1162,16 @@ class SerialMotorController:
                         'transaction_id': transaction_id,
                         'esp32_session': session_id,
                     }
+                    endpoints = dict(self._state.get('endpoint_stops') or {})
+                    endpoints[station] = {
+                        'action': self._action_for_command(command),
+                        'esp32_session': session_id,
+                        'transaction_id': transaction_id,
+                        'release_observed': False,
+                    }
                     if not self._persist_state(
                         station_positions=positions,
+                        endpoint_stops=endpoints,
                         esp32_last_transaction=transaction_id,
                         pending_movement=None,
                     ):
