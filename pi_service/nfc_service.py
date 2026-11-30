@@ -1976,7 +1976,44 @@ class NFCService:
 class NFCHandler(BaseHTTPRequestHandler):
     server_version = 'TapTrackNFC/1.0'
 
+    def _discard_rejected_post_body(self) -> None:
+        # Early rejection must not parse or dispatch the request. On Windows,
+        # closing a TCP socket with unread body bytes can reset the response.
+        # Drain only a small, unambiguously framed body, with a total time cap.
+        self.close_connection = True
+        self._post_body_read_started = True
+        lengths = self.headers.get_all('Content-Length', [])
+        if (len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,4}', lengths[0])
+                or self.headers.get_all('Transfer-Encoding')
+                or self.headers.get_all('Expect')):
+            return
+        remaining = int(lengths[0])
+        if not 1 <= remaining <= 4096:
+            return
+        previous_timeout = self.connection.gettimeout()
+        deadline = time.monotonic() + 0.5
+        try:
+            while remaining:
+                budget = deadline - time.monotonic()
+                if budget <= 0:
+                    break
+                self.connection.settimeout(
+                    budget if previous_timeout is None else min(budget, previous_timeout)
+                )
+                chunk = self.rfile.read1(remaining)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            # Incomplete/aborted requests still fail closed; response is best effort.
+            pass
+        finally:
+            self.connection.settimeout(previous_timeout)
+
     def _send_json(self, status: HTTPStatus, payload: dict) -> None:
+        if (self.command == 'POST' and status >= 400
+                and not self._post_body_read_started):
+            self._discard_rejected_post_body()
         body = json.dumps(payload).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
@@ -2008,6 +2045,7 @@ class NFCHandler(BaseHTTPRequestHandler):
             raise ValueError('Invalid Content-Length.') from error
         if length < 1 or length > 4096:
             raise ValueError('Request body must be between 1 and 4096 bytes.')
+        self._post_body_read_started = True
         try:
             payload = json.loads(self.rfile.read(length).decode('utf-8'))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -2134,6 +2172,7 @@ class NFCHandler(BaseHTTPRequestHandler):
         })
 
     def do_POST(self) -> None:
+        self._post_body_read_started = False
         path = urlsplit(self.path).path
         service = self.server.service
         if path == '/enrollment/cancel':
@@ -2328,6 +2367,7 @@ class NFCHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {'accepted': True})
                 return
             length = int(self.headers.get('Content-Length', '0'))
+            self._post_body_read_started = True
             payload = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
             service.reader.simulate_scan(str(payload.get('uid', '')))
             self._send_json(HTTPStatus.OK, {'accepted': True})
