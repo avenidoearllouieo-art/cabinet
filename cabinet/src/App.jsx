@@ -184,18 +184,18 @@ export default function App() {
       ? 'Emergency stop active'
       : serviceStatus.motor?.fault_code === 'LIMIT_INPUT_ABORT'
         ? `Unexpected limit switch activation: ${serviceStatus.motor.recovery_reason || 'manual safety recovery required'}`
-        : serviceStatus.motor?.safety_recovery_required && serviceStatus.motor?.fault_code === 'PHYSICAL_POSITION_UNKNOWN'
-          ? 'Physical position unknown'
-          : serviceStatus.motor?.safety_recovery_required
-            ? `Safety recovery required: ${serviceStatus.motor.recovery_reason || 'controller is disarmed'}`
-            : serviceStatus.motor?.serial_connection === 'connecting'
-              ? 'Connecting to motor controller'
-              : serviceStatus.motor?.serial_connection === 'disconnected'
-                ? 'Reconnecting to motor controller'
-                : motorReady
-                  ? 'Cabinet ready'
-                  : serviceStatus.motor?.actuation_enabled === false
-                    ? 'Motor actuation disabled'
+        : serviceStatus.motor?.actuation_enabled === false
+          ? `Maintenance mode: Motor actuation disabled${serviceStatus.motor.safety_recovery_required ? ` — Safety recovery required: ${serviceStatus.motor.recovery_reason || 'controller is disarmed'}` : ''}`
+          : serviceStatus.motor?.safety_recovery_required && serviceStatus.motor?.fault_code === 'PHYSICAL_POSITION_UNKNOWN'
+            ? 'Physical position unknown'
+            : serviceStatus.motor?.safety_recovery_required
+              ? `Safety recovery required: ${serviceStatus.motor.recovery_reason || 'controller is disarmed'}`
+              : serviceStatus.motor?.serial_connection === 'connecting'
+                ? 'Connecting to motor controller'
+                : serviceStatus.motor?.serial_connection === 'disconnected'
+                  ? 'Reconnecting to motor controller'
+                  : motorReady
+                    ? 'Cabinet ready'
                     : 'Hardware status unavailable'
   const [recoveryQueue, setRecoveryQueue] = useState([])
   const [recoveryQueueLoading, setRecoveryQueueLoading] = useState(false)
@@ -772,6 +772,7 @@ export default function App() {
   }
 
   function startOpenSession() {
+    if (!motorReady) return
     setPendingAction('open')
     setSelectedStation(null)
     setParticipants([])
@@ -787,6 +788,7 @@ export default function App() {
   }
 
   function startCloseSession() {
+    if (!motorReady) return
     setPendingAction('close')
     setSelectedStation(null)
     closingParticipantsRef.current = []
@@ -803,6 +805,10 @@ export default function App() {
   }
 
   function resumeOpeningSession(session) {
+    if (!isStationMotorReady(session.station)) {
+      setErrorMessage(blockedStations[session.station]?.reason || motorReadinessMessage)
+      return
+    }
     const scannedStudents = session.opened_by || []
     setPendingAction('open')
     setSelectedStation(session.station)
@@ -842,6 +848,10 @@ export default function App() {
   }
 
   async function handleStationSelect(station) {
+    if (!isStationMotorReady(station)) {
+      setErrorMessage(blockedStations[station]?.reason || motorReadinessMessage)
+      return
+    }
     const activeSession = sessions.find((session) => session.status === 'open' && session.station === station)
     if (activeSession?.workflow_state === 'opening') {
       resumeOpeningSession(activeSession)
@@ -869,6 +879,10 @@ export default function App() {
   }
 
   async function selectSessionToClose(station) {
+    if (!isStationMotorReady(station)) {
+      setErrorMessage(blockedStations[station]?.reason || motorReadinessMessage)
+      return
+    }
     const activeSession = sessions.find((session) => session.status === 'open' && session.station === station)
     if (!activeSession) {
       setSelectedStation(station)
@@ -1118,7 +1132,7 @@ export default function App() {
                       key={station}
                       label={stationLabel(station)}
                       state={session ? 'occupied' : 'available'}
-                      detail={session ? `${getParticipantCount(session)} participants in session` : 'Ready for access'}
+                      detail={session ? `${getParticipantCount(session)} participants in session` : isStationMotorReady(station) ? 'Ready for access' : 'Movement restricted'}
                     >
                       {session && <small>Session began {formatSessionTime(session.openedAt)}</small>}
                     </StationCard>
@@ -1136,11 +1150,11 @@ export default function App() {
             </div>
 
             <div className="home-actions">
-              <button className="btn primary home-action" onClick={startOpenSession}>
+              <button className="btn primary home-action" onClick={startOpenSession} disabled={!motorReady || workflowBusy}>
                 <span className="home-action-icon"><KioskIcon name="open" size={25} /></span>
                 <span className="home-action-copy"><strong>OPEN CABINET</strong><small>Start a student group session</small></span>
               </button>
-              <button className="btn secondary home-action" onClick={startCloseSession}>
+              <button className="btn secondary home-action" onClick={startCloseSession} disabled={!motorReady || workflowBusy}>
                 <span className="home-action-icon"><KioskIcon name="close" size={25} /></span>
                 <span className="home-action-copy"><strong>CLOSE CABINET</strong><small>Record closing attendance</small></span>
               </button>
@@ -1413,7 +1427,7 @@ export default function App() {
                     state={stationFault ? 'busy' : session ? resuming ? 'busy' : 'occupied' : 'available'}
                     detail={stationFault?.reason || (resuming ? 'An opening session can be resumed.' : session ? 'An active session is using this station.' : 'Ready to begin a group session.')}
                     onClick={() => handleStationSelect(station)}
-                    disabled={workflowBusy || Boolean(blockedStations[station]) || Boolean(session && !resuming)}
+                    disabled={workflowBusy || !isStationMotorReady(station) || Boolean(session && !resuming)}
                   >
                     <span className="station-card-action">{workflowBusy ? 'PLEASE WAIT…' : stationFault ? 'SAFETY RECOVERY REQUIRED' : resuming ? 'RESUME OPENING' : session ? 'IN USE' : 'SELECT STATION'}</span>
                   </StationCard>
@@ -1453,7 +1467,7 @@ export default function App() {
                       onClick={() => session?.workflow_state === 'opening'
                         ? resumeOpeningSession(session)
                         : session ? selectSessionToClose(station) : undefined}
-                      disabled={workflowBusy || !session || Boolean(blockedStations[station])}
+                      disabled={workflowBusy || !session || !isStationMotorReady(station)}
                     >
                       {stationFault ? 'SAFETY RECOVERY REQUIRED'
                         : !session ? 'NO ACTIVE SESSION'
@@ -1728,7 +1742,7 @@ export default function App() {
                     <p>Motor actuation: {serviceStatus.motor.actuation_enabled ? 'Enabled' : 'Disabled'}</p>
                     <p>Controller connection: {serviceStatus.motor.serial_connection || 'Not reported'}</p>
                     <p>Controller armed: {serviceStatus.motor.armed ? 'Yes' : 'No'}</p>
-                    <p>Hardware state: {motorReady ? 'Cabinet ready' : serviceStatus.motor.safety_recovery_required ? 'Safety recovery required' : serviceStatus.motor.serial_connection === 'disconnected' ? 'Reconnecting' : 'Physical position unknown'}</p>
+                    <p>Hardware state: {motorReadinessMessage}</p>
                     {serviceStatus.motor.recovery_reason && <p>Safety status: {serviceStatus.motor.recovery_reason}</p>}
                     {serviceStatus.motor.fault_code && <p>Fault code: {serviceStatus.motor.fault_code}</p>}
                     <p>Physical cabinet position: {serviceStatus.motor.physical_movement_verified === true ? 'Verified' : serviceStatus.motor.physical_movement_verified === false ? 'Not verified' : 'Not reported by controller'}</p>

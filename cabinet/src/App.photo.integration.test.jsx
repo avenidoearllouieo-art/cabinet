@@ -219,6 +219,7 @@ describe('Cabinet photo scan integration', () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await waitFor(() => expect(screen.getByRole('button', { name: /open cabinet/i }).disabled).toBe(false))
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText(station.toUpperCase()).closest('button'))
 
@@ -236,6 +237,7 @@ describe('Cabinet photo scan integration', () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await waitFor(() => expect(screen.getByRole('button', { name: /open cabinet/i }).disabled).toBe(false))
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
 
@@ -249,6 +251,7 @@ describe('Cabinet photo scan integration', () => {
     const user = userEvent.setup()
     render(<App />)
 
+    await waitFor(() => expect(screen.getByRole('button', { name: /open cabinet/i }).disabled).toBe(false))
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
     await user.click(await screen.findByRole('button', { name: 'CONTINUE' }))
@@ -264,6 +267,7 @@ describe('Cabinet photo scan integration', () => {
     const user = userEvent.setup()
     const { container } = render(<App />)
 
+    await waitFor(() => expect(screen.getByRole('button', { name: /open cabinet/i }).disabled).toBe(false))
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
 
@@ -319,6 +323,9 @@ describe('Cabinet photo scan integration', () => {
           : []
         return jsonResponse({ events, next_cursor: events.length ? 1 : after, has_more: false })
       }
+      if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
+        return readyHardwareStatus()
+      }
       if (requestUrl === '/api/access-logs/5101/photo/') return jsonResponse({ error: 'Photo unavailable.' }, 503)
       throw new Error(`Unexpected Cabinet integration request: ${url}`)
     })
@@ -326,6 +333,7 @@ describe('Cabinet photo scan integration', () => {
     const user = userEvent.setup()
     const { container } = render(<App />)
 
+    await waitFor(() => expect(screen.getByRole('button', { name: /open cabinet/i }).disabled).toBe(false))
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
 

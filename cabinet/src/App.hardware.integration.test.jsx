@@ -198,6 +198,7 @@ describe('Cabinet real NFC bridge mode', () => {
     await waitFor(() => expect(scanRequests.some((request) => request.searchParams.get('tail') === '1')).toBe(true))
     expect(scanRequests[0].searchParams.has('after')).toBe(false)
 
+    await waitFor(() => expect(screen.getByRole('button', { name: /open cabinet/i }).disabled).toBe(false))
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
     await waitFor(() => expect(scanRequests.filter((request) => request.searchParams.get('tail') === '1')).toHaveLength(2))
@@ -366,6 +367,7 @@ describe('Cabinet real NFC bridge mode', () => {
     render(<App />)
 
     await waitFor(() => expect(tailCursors).toContain(40))
+    await waitFor(() => expect(screen.getByRole('button', { name: /open cabinet/i }).disabled).toBe(false))
     await user.click(await screen.findByRole('button', { name: /open cabinet/i }))
     await user.click(screen.getByText('STATION 1').closest('button'))
     await waitFor(() => expect(tailCursors).toContain(41), { timeout: 3000 })
@@ -421,7 +423,7 @@ describe('Cabinet real NFC bridge mode', () => {
         return new Response(JSON.stringify({ events: [], next_cursor: after, has_more: false }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
-        return new Response(JSON.stringify({ service: 'ready', reader_connected: true }), { status: 200 })
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
       }
       throw new Error(`Unexpected workflow retry request: ${url}`)
     })
@@ -430,6 +432,47 @@ describe('Cabinet real NFC bridge mode', () => {
 
     await waitFor(() => expect(workflowAttempts).toBeGreaterThanOrEqual(2), { timeout: 3000 })
     expect(await screen.findByText('Ready for access')).toBeTruthy()
+  })
+
+  it.each([false, true])('keeps member workflow entry blocked while actuation is disabled (recovery=%s)', async (recoveryRequired) => {
+    const fetcher = vi.fn(async (url, options = {}) => {
+      const requestUrl = String(url)
+      if (options.method === 'POST') throw new Error('Unexpected write during maintenance')
+      if (requestUrl.endsWith('/cabinet/workflow')) {
+        return new Response(JSON.stringify({
+          mode: 'hardware', cabinet_name: 'Cabinet 1',
+          stations: [{ name: 'Station 1', status: 'available', session: null }],
+        }), { status: 200 })
+      }
+      if (requestUrl.endsWith('/nfc/status')) {
+        return new Response(JSON.stringify({
+          service: 'ready', reader_connected: true,
+          motor: {
+            mode: 'serial', actuation_enabled: false, serial_connection: 'connected',
+            armed: !recoveryRequired, safety_recovery_required: recoveryRequired,
+            recovery_reason: recoveryRequired ? 'ESP32 session changed' : null,
+            stop_latched: false, blocked_stations: {},
+          },
+        }), { status: 200 })
+      }
+      if (requestUrl.includes('/api/scans')) {
+        return new Response(JSON.stringify({ events: [], next_cursor: 0, has_more: false }), { status: 200 })
+      }
+      throw new Error(`Unexpected request: ${requestUrl}`)
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByText(/Maintenance mode: Motor actuation disabled/)
+    expect(screen.getByRole('button', { name: /OPEN CABINET/i }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: /CLOSE CABINET/i }).disabled).toBe(true)
+    expect(document.querySelector('.app-root')?.dataset.motorReady).toBe('false')
+    await user.click(screen.getByRole('button', { name: /CABINET STATUS/i }))
+    expect(await screen.findByText('Physical NFC reader: Connected')).toBeTruthy()
+    expect(screen.getByText('Motor actuation: Disabled')).toBeTruthy()
+    if (recoveryRequired) expect(screen.getByText('Safety status: ESP32 session changed')).toBeTruthy()
+    expect(fetcher.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
   it('shows actual station and controller state without claiming unreported physical position', async () => {
