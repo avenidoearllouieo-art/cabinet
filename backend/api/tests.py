@@ -106,6 +106,7 @@ class BackendEnvironmentLoadingTests(SimpleTestCase):
             'AWS_S3_ENDPOINT_URL': 'https://objects.example.test',
             'DJANGO_MEDIA_ROOT': '/var/data/media',
             'DJANGO_FILE_UPLOAD_TEMP_DIR': '/var/data/tmp',
+            'TAPTRACK_NFC_REGISTRATION_URL_BASE': 'https://taptrack-ui.onrender.com/register',
         })
         script = '''
 import json
@@ -221,6 +222,7 @@ print(json.dumps({
         environment.update({
             'DJANGO_DEBUG': 'false',
             'DJANGO_SECRET_KEY': 'filesystem-fallback-test-secret',
+            'TAPTRACK_NFC_REGISTRATION_URL_BASE': 'https://taptrack-ui.onrender.com/register',
         })
         script = '''
 import json
@@ -248,6 +250,7 @@ print(json.dumps({
     def test_allowed_hosts_are_parsed_from_comma_separated_environment_value(self):
         expected_hosts = ['localhost', '127.0.0.1', '192.168.1.43']
         environment = os.environ.copy()
+        environment.pop('RENDER_EXTERNAL_HOSTNAME', None)
         environment['DJANGO_ALLOWED_HOSTS'] = ', '.join(expected_hosts)
         environment['DJANGO_DEBUG'] = 'true'
         script = '''
@@ -318,7 +321,7 @@ class InstructorSectionOverviewScopeTests(TestCase):
             email='section-overview-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='OVERVIEW-INST-1',
+            instructor_id='90000090',
         )
         self.section_a = Section.objects.create(
             section_name='Overview Section A',
@@ -341,7 +344,7 @@ class InstructorSectionOverviewScopeTests(TestCase):
             email='overview-student-a@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='OV-STU-A',
+            student_id='90000087',
             nfc_uid='OVERVIEW-NFC-A',
             section=self.section_a,
         )
@@ -350,7 +353,7 @@ class InstructorSectionOverviewScopeTests(TestCase):
             email='overview-student-b@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='OV-STU-B',
+            student_id='90000088',
             section=self.section_b,
         )
         self.student_b_missing = User.objects.create_user(
@@ -358,7 +361,7 @@ class InstructorSectionOverviewScopeTests(TestCase):
             email='overview-student-b-missing@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='OV-STU-B-MISSING',
+            student_id='90000089',
             section=self.section_b,
         )
         self.activity_a = Activity.objects.create(
@@ -474,7 +477,7 @@ class InstructorSectionOverviewScopeTests(TestCase):
             email='other-section-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='OVERVIEW-INST-2',
+            instructor_id='90000091',
         )
         other_section = Section.objects.create(section_name='Other Section', instructor=other)
 
@@ -497,14 +500,14 @@ class InstructorSectionAssignmentTests(TestCase):
             email='first-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='INST-001',
+            instructor_id='90000067',
         )
         self.second_instructor = User.objects.create_user(
             username='second-instructor',
             email='second-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='INST-002',
+            instructor_id='90000068',
         )
         self.section_a = Section.objects.create(section_name='API Section A', subject_code='API-A')
         self.section_b = Section.objects.create(section_name='API Section B', subject_code='API-B')
@@ -516,7 +519,7 @@ class InstructorSectionAssignmentTests(TestCase):
             email='pending-no-pin@example.com',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='NO-PIN-TEST-001',
+            student_id='90000083',
             nfc_uid='NO-PIN-CARD',
         )
         pending.set_unusable_password()
@@ -530,12 +533,12 @@ class InstructorSectionAssignmentTests(TestCase):
         response = self.client.post('/api/users/', {
             'email': 'created-instructor@example.com',
             'role': User.RoleChoices.INSTRUCTOR,
-            'instructor_id': 'INST-003',
+            'instructor_id': '90000069',
             'assigned_sections': [self.section_a.pk, self.section_b.pk],
         }, format='json')
 
         self.assertEqual(response.status_code, 201, response.json())
-        created = User.objects.get(instructor_id='INST-003')
+        created = User.objects.get(instructor_id='90000069')
         self.assertIsNone(response.json()['username'])
         self.assertNotIn('password', response.json())
         self.assertFalse(created.has_usable_password())
@@ -552,7 +555,7 @@ class InstructorSectionAssignmentTests(TestCase):
             'first_name': 'Created',
             'last_name': 'Student',
             'role': User.RoleChoices.STUDENT,
-            'student_id': 'ST-NEW-001',
+            'student_id': '90000126',
             'section': self.section_a.pk,
         }, format='json')
         admin_response = self.client.post('/api/users/', {
@@ -574,7 +577,7 @@ class InstructorSectionAssignmentTests(TestCase):
         self.assertEqual(invalid_response.status_code, 400, invalid_response.json())
         self.assertIsNone(student_response.json()['username'])
         self.assertNotIn('password', student_response.json())
-        student = User.objects.get(student_id='ST-NEW-001')
+        student = User.objects.get(student_id='90000126')
         self.assertFalse(student.has_usable_password())
         self.assertEqual(student_response.json()['registration_status'], 'pending_registration')
         self.assertEqual(admin_response.status_code, 400, admin_response.json())
@@ -587,12 +590,12 @@ class InstructorSectionAssignmentTests(TestCase):
             'first_name': 'Pending',
             'last_name': 'Login',
             'role': User.RoleChoices.STUDENT,
-            'student_id': 'ST-PENDING-LOGIN',
+            'student_id': '90000127',
             'section': self.section_a.pk,
         }, format='json')
 
         self.assertEqual(response.status_code, 201, response.json())
-        pending = User.objects.get(student_id='ST-PENDING-LOGIN')
+        pending = User.objects.get(student_id='90000127')
         self.assertFalse(pending.has_usable_password())
         login = APIClient().post('/api/auth/login/', {
             'username': pending.username,
@@ -647,6 +650,7 @@ class InstructorSectionAssignmentTests(TestCase):
 
         response = self.client.patch(f'/api/users/{self.first_instructor.pk}/', {
             'role': User.RoleChoices.ADMIN,
+            'administrator_id': '90000144',
         }, format='json')
 
         self.assertEqual(response.status_code, 200, response.json())
@@ -766,21 +770,21 @@ class ActivityDiscussionAccessTests(TestCase):
             email='discussion-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='DISCUSSION-001',
+            instructor_id='90000024',
         )
         self.assigned_instructor = User.objects.create_user(
             username='discussion-assigned-instructor',
             email='discussion-assigned@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='DISCUSSION-002',
+            instructor_id='90000025',
         )
         self.other_instructor = User.objects.create_user(
             username='discussion-other-instructor',
             email='discussion-other@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='DISCUSSION-003',
+            instructor_id='90000026',
         )
         self.section = Section.objects.create(section_name='Discussion Section', instructor=self.instructor)
         self.section.assigned_instructors.add(self.assigned_instructor)
@@ -789,7 +793,7 @@ class ActivityDiscussionAccessTests(TestCase):
             email='discussion-student@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='DISCUSSION-STUDENT-001',
+            student_id='90000027',
             section=self.section,
         )
         self.owned_activity = Activity.objects.create(
@@ -926,7 +930,7 @@ class ActivityCreationTests(TestCase):
             role='instructor',
             first_name='Instructor',
             last_name='One',
-            instructor_id='I001',
+            instructor_id='90000050',
             nfc_uid='NFC-INST-001',
         )
         self.section_a = Section.objects.create(section_name='Section A', subject_code='SEC-A', instructor=self.instructor)
@@ -936,7 +940,7 @@ class ActivityCreationTests(TestCase):
             email='instructor2@example.com',
             password='secret123',
             role='instructor',
-            instructor_id='I002',
+            instructor_id='90000051',
             nfc_uid='NFC-INST-002',
         )
 
@@ -1014,7 +1018,7 @@ class ActivityCreationTests(TestCase):
             email='draft-activity-student@example.com',
             password='secret123',
             role=User.RoleChoices.STUDENT,
-            student_id='DRAFT-ACTIVITY-STUDENT',
+            student_id='90000029',
             section=self.section_a,
         )
         self.client.force_authenticate(user=self.instructor)
@@ -1052,7 +1056,7 @@ class ActivityCreationTests(TestCase):
             email='activity-count-student-a@example.com',
             password='secret123',
             role=User.RoleChoices.STUDENT,
-            student_id='ACTIVITY-COUNT-A',
+            student_id='90000002',
             section=self.section_a,
         )
         User.objects.create_user(
@@ -1060,7 +1064,7 @@ class ActivityCreationTests(TestCase):
             email='activity-count-student-b@example.com',
             password='secret123',
             role=User.RoleChoices.STUDENT,
-            student_id='ACTIVITY-COUNT-B',
+            student_id='90000003',
             section=self.section_b,
         )
         activity = Activity.objects.create(
@@ -1277,7 +1281,7 @@ class SubmissionGradingTests(TestCase):
             role='instructor',
             first_name='Instructor',
             last_name='Grade',
-            instructor_id='I-GRADE',
+            instructor_id='90000048',
             nfc_uid='NFC-GRADE-001',
         )
         self.section = Section.objects.create(section_name='Section Grade', subject_code='SEC-G', instructor=self.instructor)
@@ -1296,7 +1300,7 @@ class SubmissionGradingTests(TestCase):
             role='student',
             first_name='Student',
             last_name='Grade',
-            student_id='S-GRADE',
+            student_id='90000112',
             section=self.section,
             nfc_uid='NFC-GRADE-002',
         )
@@ -1427,7 +1431,7 @@ class SubmissionGradingTests(TestCase):
             email='assigned-grader@example.com',
             password='secret123',
             role='instructor',
-            instructor_id='I-ASSIGNED-GRADE',
+            instructor_id='90000046',
             nfc_uid='NFC-ASSIGNED-GRADE-001',
         )
         assigned_instructor.assigned_sections.add(self.section)
@@ -1452,7 +1456,7 @@ class SubmissionGradingTests(TestCase):
             email='unassigned-grader@example.com',
             password='secret123',
             role='instructor',
-            instructor_id='I-UNASSIGNED-GRADE',
+            instructor_id='90000049',
             nfc_uid='NFC-UNASSIGNED-GRADE-001',
         )
         self.client.force_authenticate(user=other)
@@ -1507,7 +1511,7 @@ class StudentNotificationTests(TestCase):
             role='student',
             first_name='Student',
             last_name='Three',
-            student_id='S003',
+            student_id='90000115',
         )
         self.other_student = User.objects.create_user(
             username='student4',
@@ -1516,7 +1520,7 @@ class StudentNotificationTests(TestCase):
             role='student',
             first_name='Student',
             last_name='Four',
-            student_id='S004',
+            student_id='90000116',
         )
         Notification.objects.create(
             student=self.student,
@@ -1558,7 +1562,7 @@ class StudentNotificationTests(TestCase):
             email='comment-instructor@example.com',
             password='secret123',
             role='instructor',
-            instructor_id='I-COMMENT',
+            instructor_id='90000047',
             nfc_uid='NFC-COMMENT',
         )
         section = Section.objects.create(section_name='Comment Section', instructor=instructor)
@@ -1599,7 +1603,7 @@ class StudentProfileTests(TestCase):
             role='student',
             first_name='Student',
             last_name='Five',
-            student_id='S005',
+            student_id='90000117',
             nfc_uid='STUDENT-PROFILE-UID',
         )
 
@@ -1610,7 +1614,7 @@ class StudentProfileTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['id'], self.student.id)
-        self.assertEqual(response.json()['student_id'], 'S005')
+        self.assertEqual(response.json()['student_id'], '90000117')
         self.assertNotIn('nfc_uid', response.json())
 
     def test_student_profile_resolves_instructors_from_section_relationships(self):
@@ -1619,7 +1623,7 @@ class StudentProfileTests(TestCase):
             email='section-primary-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='SECTION-PRIMARY',
+            instructor_id='90000122',
             first_name='Primary',
             last_name='Teacher',
             contact_number='555-0101',
@@ -1629,7 +1633,7 @@ class StudentProfileTests(TestCase):
             email='section-assigned-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='SECTION-ASSIGNED',
+            instructor_id='90000120',
             first_name='Assigned',
             last_name='Teacher',
             contact_number='555-0102',
@@ -1682,7 +1686,7 @@ class StudentActivityAccessTests(TestCase):
             email='student-activity-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='STUDENT-ACTIVITY-INSTRUCTOR',
+            instructor_id='90000134',
         )
         self.section = Section.objects.create(section_name='Student Activity Section', instructor=self.instructor)
         self.other_section = Section.objects.create(section_name='Other Student Activity Section')
@@ -1691,7 +1695,7 @@ class StudentActivityAccessTests(TestCase):
             email='activity-student@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='ACTIVITY-STUDENT',
+            student_id='90000005',
             section=self.section,
         )
         self.other_student = User.objects.create_user(
@@ -1699,7 +1703,7 @@ class StudentActivityAccessTests(TestCase):
             email='activity-other-student@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='ACTIVITY-OTHER-STUDENT',
+            student_id='90000004',
             section=self.other_section,
         )
         self.section_activity = Activity.objects.create(
@@ -2083,7 +2087,7 @@ class InstructorProfileTests(TestCase):
             role='instructor',
             first_name='Instructor',
             last_name='Five',
-            instructor_id='I005',
+            instructor_id='90000052',
             nfc_uid='NFC-I005',
         )
 
@@ -2093,7 +2097,7 @@ class InstructorProfileTests(TestCase):
         response = self.client.patch('/api/users/update_profile/', {
             'first_name': 'Updated',
             'last_name': 'Instructor',
-            'instructor_id': 'I005-UPDATED',
+            'instructor_id': '90000053',
             'email': 'updated-instructor5@example.com',
             'contact_number': '09171234567',
         })
@@ -2102,7 +2106,7 @@ class InstructorProfileTests(TestCase):
         self.instructor.refresh_from_db()
         self.assertEqual(self.instructor.first_name, 'Updated')
         self.assertEqual(self.instructor.last_name, 'Instructor')
-        self.assertEqual(self.instructor.instructor_id, 'I005-UPDATED')
+        self.assertEqual(self.instructor.instructor_id, '90000053')
         self.assertEqual(self.instructor.username, 'instructor5')
         self.assertEqual(self.instructor.email, 'updated-instructor5@example.com')
         self.assertEqual(self.instructor.contact_number, '09171234567')
@@ -2154,7 +2158,7 @@ class ProfileAdminFormTests(TestCase):
         form = InstructorCreationForm(data={
             'first_name': 'Test',
             'last_name': 'Instructor',
-            'instructor_id': 'I100',
+            'instructor_id': '90000054',
             'email': 'test-instructor@example.com',
             'nfc_uid': 'NFC-TEST-001',
             'password1': 'secret1234',
@@ -2165,7 +2169,7 @@ class ProfileAdminFormTests(TestCase):
         self.assertTrue(form.is_valid(), msg=form.errors)
         user = form.save()
         self.assertEqual(user.role, 'instructor')
-        self.assertEqual(user.instructor_id, 'I100')
+        self.assertEqual(user.instructor_id, '90000054')
         self.assertIsNone(user.student_id)
 
     def test_student_creation_form_does_not_require_instructor_id(self):
@@ -2174,7 +2178,7 @@ class ProfileAdminFormTests(TestCase):
         form = StudentCreationForm(data={
             'first_name': 'Test',
             'last_name': 'Student',
-            'student_id': 'S100',
+            'student_id': '90000118',
             'email': 'test-student@example.com',
             'nfc_uid': 'NFC-STUD-001',
             'password1': 'secret1234',
@@ -2185,7 +2189,7 @@ class ProfileAdminFormTests(TestCase):
         self.assertTrue(form.is_valid(), msg=form.errors)
         user = form.save()
         self.assertEqual(user.role, 'student')
-        self.assertEqual(user.student_id, 'S100')
+        self.assertEqual(user.student_id, '90000118')
         self.assertIsNone(user.instructor_id)
 
     def test_pre_enrollment_student_can_be_created_without_nfc_uid_or_password(self):
@@ -2194,7 +2198,7 @@ class ProfileAdminFormTests(TestCase):
         form = StudentCreationForm(data={
             'first_name': 'Roster',
             'last_name': 'Student',
-            'student_id': 'ROSTER-100',
+            'student_id': '90000111',
             'email': 'roster.student@example.com',
             'username': '',
             'nfc_uid': '',
@@ -2205,8 +2209,8 @@ class ProfileAdminFormTests(TestCase):
 
         self.assertTrue(form.is_valid(), msg=form.errors)
         user = form.save()
-        self.assertEqual(user.username, 'ROSTER-100')
-        self.assertEqual(user.student_id, 'ROSTER-100')
+        self.assertEqual(user.username, '90000111')
+        self.assertEqual(user.student_id, '90000111')
         self.assertIsNone(user.nfc_uid)
         self.assertFalse(user.has_usable_password())
 
@@ -2215,13 +2219,13 @@ class ProfileAdminFormTests(TestCase):
             username='uid-owner',
             email='uid-owner@example.com',
             password=None,
-            student_id='UID-OWNER-001',
+            student_id='90000138',
             nfc_uid='NFC-UNIQUE-STUDENT-001',
         )
         duplicate = User(
             username='uid-duplicate',
             email='uid-duplicate@example.com',
-            student_id='UID-DUPLICATE-001',
+            student_id='90000137',
             nfc_uid='NFC-UNIQUE-STUDENT-001',
             role=User.RoleChoices.STUDENT,
         )
@@ -2248,7 +2252,7 @@ class ProfileAdminFormTests(TestCase):
         return {
             'first_name': 'Test',
             'last_name': 'Admin',
-            'administrator_id': 'ADMIN-001',
+            'administrator_id': '90000006',
             'email': 'test-admin@example.com',
             'nfc_uid': 'NFC-ADMIN-001',
             'password1': 'secret1234',
@@ -2265,8 +2269,8 @@ class ProfileAdminFormTests(TestCase):
         )
         data = self.admin_creation_data()
         data.update(
-            role=User.RoleChoices.INSTRUCTOR, student_id='STUDENT-001',
-            instructor_id='INSTRUCTOR-001', section=section.pk, assigned_sections=[section.pk],
+            role=User.RoleChoices.INSTRUCTOR, student_id='90000133',
+            instructor_id='90000070', section=section.pk, assigned_sections=[section.pk],
             is_superuser=False,
         )
         form = AdminCreationForm(data=data)
@@ -2308,6 +2312,29 @@ class ProfileAdminFormTests(TestCase):
                 self.assertEqual(form.errors.as_data()[field][0].code, error_code)
         self.assertFalse(User.objects.filter(email='test-admin@example.com').exists())
 
+    def test_admin_identifier_forms_reject_surrounding_whitespace(self):
+        from .admin import AdminCreationForm, InstructorCreationForm, StudentCreationForm
+
+        student = StudentCreationForm(data={
+            'first_name': 'Test', 'last_name': 'Student', 'student_id': '90000001 ',
+            'email': 'whitespace-student@example.test', 'is_active': True,
+        })
+        instructor = InstructorCreationForm(data={
+            'first_name': 'Test', 'last_name': 'Instructor', 'instructor_id': ' 90000002',
+            'email': 'whitespace-instructor@example.test', 'password1': 'secret1234',
+            'password2': 'secret1234', 'is_active': True,
+        })
+        administrator_data = self.admin_creation_data()
+        administrator_data['administrator_id'] = '90000003 '
+        administrator = AdminCreationForm(data=administrator_data)
+
+        for field, form in (
+            ('student_id', student), ('instructor_id', instructor), ('administrator_id', administrator),
+        ):
+            with self.subTest(field=field):
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
+
     def test_admin_creation_form_rejects_duplicate_identifier_and_fallback_username(self):
         from .admin import AdminCreationForm
 
@@ -2323,6 +2350,26 @@ class ProfileAdminFormTests(TestCase):
         self.assertEqual(form.errors.as_data()['username'][0].code, 'unique')
         self.assertFalse(User.objects.filter(email=data['email']).exists())
 
+    def test_admin_change_forms_expose_numeric_administrator_id_without_nfc(self):
+        from django.contrib import admin
+        from .admin import AdminProfileAdmin, CustomUserAdmin, CustomUserChangeForm
+        from .models import AdminProfile
+
+        administrator = User.objects.create_superuser(
+            username='administrator-id-edit',
+            email='administrator-id-edit@example.test',
+            password='irrelevant-fixture',
+            administrator_id='000042',
+        )
+        form = CustomUserChangeForm(instance=administrator)
+
+        self.assertIn('administrator_id', form.fields)
+        self.assertEqual(form.fields['administrator_id'].widget.attrs['pattern'], '[0-9]*')
+        self.assertNotIn('nfc_uid', form.fields)
+        for model_admin in (CustomUserAdmin(User, admin.site), AdminProfileAdmin(AdminProfile, admin.site)):
+            fieldsets = model_admin.get_fieldsets(None, administrator)
+            self.assertIn('administrator_id', {field for _, options in fieldsets for field in options['fields']})
+
     def test_admin_profile_add_requires_superuser(self):
         from django.contrib.auth.models import Permission
 
@@ -2330,7 +2377,7 @@ class ProfileAdminFormTests(TestCase):
         data = self.admin_creation_data()
         staff = User.objects.create_user(
             username='delegated-admin', email='delegated@example.test', password='irrelevant-fixture',
-            role=User.RoleChoices.ADMIN, administrator_id='DELEGATED-ADMIN', is_staff=True,
+            role=User.RoleChoices.ADMIN, administrator_id='90000022', is_staff=True,
         )
         staff.user_permissions.add(Permission.objects.get(
             content_type__app_label='api', codename='add_adminprofile',
@@ -2341,7 +2388,7 @@ class ProfileAdminFormTests(TestCase):
 
         superuser = User.objects.create_superuser(
             username='existing-root', email='existing-root@example.test', password='irrelevant-fixture',
-            administrator_id='EXISTING-ROOT',
+            administrator_id='90000036',
         )
         self.client.force_login(superuser)
         self.assertContains(self.client.get(admin_url), 'name="administrator_id"')
@@ -2375,7 +2422,7 @@ class ProfileAdminFormTests(TestCase):
         form = StudentCreationForm(data={
             'first_name': 'Test',
             'last_name': 'Student',
-            'student_id': 'S200',
+            'student_id': '90000119',
             'email': 'test-student2@example.com',
             'nfc_uid': 'NFC-STUD-002',
             'password1': 'secret1234',
@@ -2396,7 +2443,7 @@ class ProfileAdminFormTests(TestCase):
         form = InstructorCreationForm(data={
             'first_name': 'Test',
             'last_name': 'Instructor',
-            'instructor_id': 'I200',
+            'instructor_id': '90000055',
             'email': 'test-instructor2@example.com',
             'nfc_uid': 'NFC-INST-002',
             'password1': 'secret1234',
@@ -2446,6 +2493,145 @@ class ProfileAdminFormTests(TestCase):
         field = admin_instance.formfield_for_foreignkey(Submission._meta.get_field('student'), None)
         self.assertEqual(field.queryset.filter(role=User.RoleChoices.STUDENT).count(), field.queryset.count())
         self.assertIn(SubmissionAttachmentInline, SubmissionAdmin.inlines)
+
+    def test_direct_user_api_protects_administrators_and_rejects_manual_nfc_uid(self):
+        actor = User.objects.create_superuser(
+            username='api-protected-admin',
+            email='api-protected-admin@example.test',
+            password='TestPassword123!',
+            role=User.RoleChoices.ADMIN,
+            administrator_id='90000001',
+            nfc_uid='PROTECTED-ACTOR-UID',
+        )
+        protected = User.objects.create_superuser(
+            username='api-protected-target',
+            email='api-protected-target@example.test',
+            password='TestPassword123!',
+            role=User.RoleChoices.ADMIN,
+            administrator_id='90000002',
+            nfc_uid='PROTECTED-TARGET-UID',
+        )
+        student = User.objects.create_user(
+            username='api-nfc-student',
+            email='api-nfc-student@example.test',
+            password='TestPassword123!',
+            role=User.RoleChoices.STUDENT,
+            student_id='90000003',
+        )
+        client = APIClient()
+        client.force_authenticate(user=actor)
+
+        deactivate = client.patch(f'/api/users/{protected.pk}/', {'is_active': False}, format='json')
+        self.assertEqual(deactivate.status_code, 403)
+        protected.refresh_from_db()
+        self.assertTrue(protected.is_active)
+
+        delete = client.delete(f'/api/users/{protected.pk}/')
+        self.assertEqual(delete.status_code, 403)
+        self.assertTrue(User.objects.filter(pk=protected.pk).exists())
+
+        manual_nfc = client.patch(f'/api/users/{student.pk}/', {'nfc_uid': 'MANUAL-BYPASS-UID'}, format='json')
+        self.assertEqual(manual_nfc.status_code, 400)
+        student.refresh_from_db()
+        self.assertIsNone(student.nfc_uid)
+
+    def test_user_api_rejects_non_numeric_ids_and_all_ordinary_nfc_writes(self):
+        actor = User.objects.create_superuser(
+            username='numeric-api-admin',
+            email='numeric-api-admin@example.test',
+            password='TestPassword123!',
+            role=User.RoleChoices.ADMIN,
+            administrator_id='90000011',
+            nfc_uid='ADMIN-CARD-11',
+        )
+        student = User.objects.create_user(
+            username='numeric-api-student',
+            email='numeric-api-student@example.test',
+            password='TestPassword123!',
+            role=User.RoleChoices.STUDENT,
+            student_id='00123456',
+            nfc_uid='LEGACY-GH-001',
+        )
+        client = APIClient()
+        client.force_authenticate(user=actor)
+
+        for invalid_id in ('ST123456', '12 34', ' 123456', '123456 ', '12.34', '-12345', '1e10', '123\n', '１２３', True, 12.34, 1e10):
+            response = client.post('/api/users/', {
+                'username': 'invalid-id-user',
+                'email': 'invalid-id@example.test',
+                'role': User.RoleChoices.STUDENT,
+                'student_id': invalid_id,
+            }, format='json')
+            self.assertEqual(response.status_code, 400, msg=f'{invalid_id!r}: {response.json()}')
+            self.assertIn('student_id', response.json())
+
+        for role, field, invalid_id in (
+            (User.RoleChoices.INSTRUCTOR, 'instructor_id', 'INST123'),
+            (User.RoleChoices.ADMIN, 'administrator_id', 'ADMIN123'),
+        ):
+            response = client.post('/api/users/', {
+                'username': f'invalid-{role}-id-user',
+                'email': f'invalid-{role}-id@example.test',
+                'role': role,
+                field: invalid_id,
+            }, format='json')
+            self.assertEqual(response.status_code, 400, msg=f'{role}: {response.json()}')
+            self.assertIn(field, response.json())
+
+        duplicate_id = client.post('/api/users/', {
+            'username': 'duplicate-student-id',
+            'email': 'duplicate-student-id@example.test',
+            'role': User.RoleChoices.STUDENT,
+            'student_id': student.student_id,
+        }, format='json')
+        self.assertEqual(duplicate_id.status_code, 400, duplicate_id.json())
+        self.assertIn('student_id', duplicate_id.json())
+        self.assertEqual(User.objects.filter(student_id=student.student_id).count(), 1)
+
+        for replacement in ('REPLACEMENT-UID', '', None):
+            response = client.patch(f'/api/users/{student.pk}/', {'nfc_uid': replacement}, format='json')
+            self.assertEqual(response.status_code, 400, msg=f'{replacement!r}: {response.json()}')
+
+        put_response = client.put(f'/api/users/{student.pk}/', {
+            'username': student.username,
+            'email': student.email,
+            'role': User.RoleChoices.STUDENT,
+            'student_id': '00123456',
+            'first_name': student.first_name,
+            'last_name': student.last_name,
+            'is_active': True,
+            'nfc_uid': '',
+        }, format='json')
+        self.assertEqual(put_response.status_code, 400)
+
+        unchanged = client.patch(f'/api/users/{student.pk}/', {'email': 'updated-student@example.test'}, format='json')
+        self.assertEqual(unchanged.status_code, 200, unchanged.json())
+        student.refresh_from_db()
+        self.assertEqual(student.nfc_uid, 'LEGACY-GH-001')
+        self.assertEqual(unchanged.json()['nfc_uid'], 'LEGACY-GH-001')
+
+    def test_user_api_accepts_integer_and_leading_zero_string_ids(self):
+        actor = User.objects.create_superuser(
+            username='numeric-api-admin-valid',
+            email='numeric-api-admin-valid@example.test',
+            password='TestPassword123!',
+            role=User.RoleChoices.ADMIN,
+            administrator_id='90000012',
+            nfc_uid='ADMIN-CARD-12',
+        )
+        client = APIClient()
+        client.force_authenticate(user=actor)
+        for student_id, email, expected in (
+            (12345678, 'integer-id@example.test', '12345678'),
+            ('00123457', 'leading-zero@example.test', '00123457'),
+        ):
+            response = client.post('/api/users/', {
+                'email': email,
+                'role': User.RoleChoices.STUDENT,
+                'student_id': student_id,
+            }, format='json')
+            self.assertEqual(response.status_code, 201, response.json())
+            self.assertEqual(response.json()['student_id'], expected)
 
 
 class TimezoneConfigurationTests(SimpleTestCase):
@@ -2520,17 +2706,17 @@ class StudentWorkbookImportTests(TestCase):
 
     def test_legacy_template_is_rejected_with_exact_new_column_order(self):
         legacy_headers = ['student_id', 'first_name', 'last_name', 'email', 'username', 'subject_code', 'role', 'active']
-        response = self.upload(legacy_headers, [['OLD-100', 'Avery', 'Example', 'old@example.com', '', '', 'student', 'true']])
+        response = self.upload(legacy_headers, [['90000084', 'Avery', 'Example', 'old@example.com', '', '', 'student', 'true']])
 
         self.assertTrue(any(error['column'] == 'header' and 'exact order' in error['message'] for error in response.context['errors']))
-        self.assertFalse(User.objects.filter(student_id='OLD-100').exists())
+        self.assertFalse(User.objects.filter(student_id='90000084').exists())
 
     def test_reordered_six_column_header_is_rejected_without_shifting_data(self):
         reordered_headers = ['First Name', 'Student ID', 'Last Name', 'Email', 'Role', 'Subject']
-        response = self.upload(reordered_headers, [['Avery', 'SHIFT-100', 'Example', 'shift@example.com', 'student', 'XLSX-TEST']])
+        response = self.upload(reordered_headers, [['Avery', '90000125', 'Example', 'shift@example.com', 'student', 'XLSX-TEST']])
 
         self.assertTrue(any(error['column'] == 'header' and 'exact order' in error['message'] for error in response.context['errors']))
-        self.assertFalse(User.objects.filter(student_id='SHIFT-100').exists())
+        self.assertFalse(User.objects.filter(student_id='90000125').exists())
         self.assertFalse(User.objects.filter(first_name='Avery').exists())
 
     def test_malformed_xlsx_reports_a_file_error(self):
@@ -2561,7 +2747,7 @@ class StudentWorkbookImportTests(TestCase):
         )
         self.assertEqual(
             next(template_workbook.active.iter_rows(min_row=2, max_row=2, values_only=True)),
-            ('DEMO-STUDENT-001', 'Avery', 'Example', 'avery.example@example.invalid', 'student', None),
+            ('12345678', 'Avery', 'Example', 'avery.example@example.invalid', 'student', None),
         )
         template_workbook.close()
         uploaded = SimpleUploadedFile(template_path.name, template_path.read_bytes())
@@ -2571,26 +2757,26 @@ class StudentWorkbookImportTests(TestCase):
         self.assertFalse(errors)
         self.assertFalse(row_errors)
         self.assertEqual(len(prepared), 1)
-        self.assertEqual(prepared[0]['student_id'], 'DEMO-STUDENT-001')
+        self.assertEqual(prepared[0]['student_id'], '12345678')
         self.assertEqual(prepared[0]['email'], 'avery.example@example.invalid')
         self.assertEqual(prepared[0]['role'], User.RoleChoices.STUDENT)
         self.assertIsNone(prepared[0]['section_id'])
         self.assertEqual(SectionSerializer(self.section).data['subject_code'], 'XLSX-TEST')
         self.assertEqual(Section._meta.get_field('subject_code').verbose_name, 'Subject Code')
-        self.assertFalse(User.objects.filter(student_id='DEMO-STUDENT-001').exists())
+        self.assertFalse(User.objects.filter(student_id='12345678').exists())
 
     def test_duplicate_student_id_and_email_inside_workbook_are_rejected(self):
         headers = self.HEADERS
         rows = [
-            ['DUP-100', 'Avery', 'Example', 'same@example.com', 'student', ''],
-            ['DUP-100', 'Casey', 'Example', 'same@example.com', 'student', ''],
+            ['90000030', 'Avery', 'Example', 'same@example.com', 'student', ''],
+            ['90000030', 'Casey', 'Example', 'same@example.com', 'student', ''],
         ]
         response = self.upload(headers, rows)
 
         self.assertTrue(response.context['errors'])
         self.assertTrue(any(error['row'] == 3 and error['column'] == 'student_id' for error in response.context['errors']))
         self.assertTrue(any(error['row'] == 3 and error['column'] == 'email' for error in response.context['errors']))
-        self.assertFalse(User.objects.filter(student_id='DUP-100').exists())
+        self.assertFalse(User.objects.filter(student_id='90000030').exists())
         self.assertFalse(User.objects.filter(email='same@example.com').exists())
 
     def test_existing_student_id_is_rejected_without_overwriting(self):
@@ -2598,12 +2784,12 @@ class StudentWorkbookImportTests(TestCase):
             username='existing-student',
             email='existing.student@example.com',
             password=None,
-            student_id='EXISTING-100',
+            student_id='90000035',
             role=User.RoleChoices.STUDENT,
         )
         response = self.upload(
             self.HEADERS,
-            [['EXISTING-100', 'Changed', 'Name', 'changed@example.com', 'student', '']],
+            [['90000035', 'Changed', 'Name', 'changed@example.com', 'student', '']],
         )
 
         self.assertTrue(response.context['errors'])
@@ -2616,33 +2802,33 @@ class StudentWorkbookImportTests(TestCase):
             username='existing-email-student',
             email='already.used@example.com',
             password=None,
-            student_id='EMAIL-100',
+            student_id='90000031',
             role=User.RoleChoices.STUDENT,
         )
         response = self.upload(
             self.HEADERS,
-            [['EMAIL-101', 'Avery', 'Example', 'already.used@example.com', 'student', '']],
+            [['90000032', 'Avery', 'Example', 'already.used@example.com', 'student', '']],
         )
 
         self.assertTrue(any(error['column'] == 'email' for error in response.context['errors']))
-        self.assertFalse(User.objects.filter(student_id='EMAIL-101').exists())
+        self.assertFalse(User.objects.filter(student_id='90000032').exists())
 
     def test_existing_username_is_rejected(self):
-        generated_username = 'student_USERNAME-NEW-100'
+        generated_username = 'student_90000140'
         User.objects.create_user(
             username=generated_username,
             email='username.owner@example.com',
             password=None,
-            student_id='USERNAME-OWNER-100',
+            student_id='90000141',
             role=User.RoleChoices.STUDENT,
         )
         response = self.upload(
             self.HEADERS,
-            [['USERNAME-NEW-100', 'Avery', 'Example', 'new.username@example.com', 'student', '']],
+            [['90000140', 'Avery', 'Example', 'new.username@example.com', 'student', '']],
         )
 
         self.assertTrue(any(error['column'] == 'username' for error in response.context['errors']))
-        self.assertFalse(User.objects.filter(student_id='USERNAME-NEW-100').exists())
+        self.assertFalse(User.objects.filter(student_id='90000140').exists())
 
     def test_invalid_subject_code_reports_row_and_imports_nothing(self):
         response = self.upload(
@@ -2661,29 +2847,29 @@ class StudentWorkbookImportTests(TestCase):
         Section.objects.create(subject_code='duplicate-code', section_name='Duplicate Section Two')
         response = self.upload(
             self.HEADERS,
-            [['SECTION-DUP-100', 'Avery', 'Example', 'section.duplicate@example.com', 'student', 'Duplicate-Code']],
+            [['90000121', 'Avery', 'Example', 'section.duplicate@example.com', 'student', 'Duplicate-Code']],
         )
 
         self.assertTrue(any(error['column'] == 'subject' and 'More than one' in error['message'] for error in response.context['errors']))
-        self.assertFalse(User.objects.filter(student_id='SECTION-DUP-100').exists())
+        self.assertFalse(User.objects.filter(student_id='90000121').exists())
 
     def test_nfc_uid_and_password_columns_are_not_accepted(self):
         response = self.upload(
             self.HEADERS + ['NFC UID', 'Password'],
-            [['SECURITY-100', 'Avery', 'Example', 'security@example.com', 'student', '', 'NFC-UID', 'do-not-import']],
+            [['90000123', 'Avery', 'Example', 'security@example.com', 'student', '', 'NFC-UID', 'do-not-import']],
         )
 
         self.assertTrue(any(error['column'] == 'header' and 'exact order' in error['message'] for error in response.context['errors']))
-        self.assertFalse(User.objects.filter(student_id='SECURITY-100').exists())
+        self.assertFalse(User.objects.filter(student_id='90000123').exists())
 
     def test_invalid_email_role_and_subject_values_are_rejected(self):
         response = self.upload(
             self.HEADERS,
-            [['BAD-100', 'Avery', 'Example', 'not-an-email', 'admin', 'MISSING-SUBJECT']],
+            [['90000007', 'Avery', 'Example', 'not-an-email', 'admin', 'MISSING-SUBJECT']],
         )
 
         self.assertEqual({error['column'] for error in response.context['errors']}, {'email', 'role', 'subject'})
-        self.assertFalse(User.objects.filter(student_id='BAD-100').exists())
+        self.assertFalse(User.objects.filter(student_id='90000007').exists())
 
     def test_role_is_required_and_imported_role_is_student_only(self):
         response = self.upload(
@@ -2714,13 +2900,13 @@ class StudentWorkbookImportTests(TestCase):
         response = self.upload(
             self.HEADERS,
             [
-                ['IMPORT-100', 'Avery', 'Example', 'avery.import@example.com', 'student', 'XLSX-TEST'],
-                ['IMPORT-101', 'Casey', 'Example', 'casey.import@example.com', 'student', ''],
+                ['90001400', 'Avery', 'Example', 'avery.import@example.com', 'student', 'XLSX-TEST'],
+                ['90001401', 'Casey', 'Example', 'casey.import@example.com', 'student', ''],
             ],
         )
         self.assertFalse(response.context['errors'])
         self.assertTrue(response.context['confirm_nonce'])
-        self.assertEqual(User.objects.filter(student_id__in=['IMPORT-100', 'IMPORT-101']).count(), 0)
+        self.assertEqual(User.objects.filter(student_id__in=['90001400', '90001401']).count(), 0)
 
         confirmed = self.client.post(self.import_url, {
             'action': 'confirm',
@@ -2728,9 +2914,9 @@ class StudentWorkbookImportTests(TestCase):
         })
 
         self.assertEqual(confirmed.context['result'], {'created': 2, 'updated': 0})
-        students = list(User.objects.filter(student_id__in=['IMPORT-100', 'IMPORT-101']).order_by('student_id'))
+        students = list(User.objects.filter(student_id__in=['90001400', '90001401']).order_by('student_id'))
         self.assertEqual(len(students), 2)
-        self.assertEqual(students[0].username, 'student_IMPORT-100')
+        self.assertEqual(students[0].username, 'student_90001400')
         self.assertEqual(students[0].section, self.section)
         self.assertTrue(students[0].is_active)
         self.assertEqual(students[0].role, User.RoleChoices.STUDENT)
@@ -2745,13 +2931,13 @@ class StudentWorkbookImportTests(TestCase):
     def test_imported_student_can_complete_existing_nfc_enrollment_flow(self):
         upload = self.upload(
             self.HEADERS,
-            [['ENROLL-100', 'Taylor', 'Example', 'taylor.enroll@example.com', 'student', 'XLSX-TEST']],
+            [['90000033', 'Taylor', 'Example', 'taylor.enroll@example.com', 'student', 'XLSX-TEST']],
         )
         self.client.post(self.import_url, {
             'action': 'confirm',
             'confirm_nonce': upload.context['confirm_nonce'],
         })
-        student = User.objects.get(student_id='ENROLL-100')
+        student = User.objects.get(student_id='90000033')
         test_uid = 'EXCEL-ENROLL-UID-100'
         device_key = 'unit-test-device-key'
         previous_key = os.environ.get('DEVICE_API_KEY')
@@ -2780,7 +2966,7 @@ class StudentWorkbookImportTests(TestCase):
             self.assertEqual(registration_log.reason, 'NFC card registered successfully')
             verification = self.client.post('/api/verify-nfc/', {'nfc_uid': test_uid}, HTTP_X_API_KEY=device_key)
             self.assertEqual(verification.status_code, 200, verification.json())
-            self.assertEqual(verification.json()['student_id'], 'ENROLL-100')
+            self.assertEqual(verification.json()['student_id'], '90000033')
             self.assertEqual(verification.json()['role'], 'student')
         finally:
             if previous_key is None:
@@ -2803,7 +2989,7 @@ class StudentWorkbookImportTests(TestCase):
                 email='import-primary-instructor@example.com',
                 password='TestInstructorPassword-123',
                 role=User.RoleChoices.INSTRUCTOR,
-                instructor_id='IMPORT-PRIMARY-INSTRUCTOR',
+                instructor_id='90000066',
                 nfc_uid='IMPORT-PRIMARY-UID',
             )
             self.section = Section.objects.create(
@@ -2833,8 +3019,8 @@ class StudentWorkbookImportTests(TestCase):
                 'Section', 'Program', 'Year Level', 'Academic Year', 'Account Status',
             ]
             rows = [
-                ['CUSTOM-STU-100', 'Avery', 'Example', 'avery.custom@example.com', '09170000001', 'IMPORT-SEC-1', 'BSCS', '3', '2026-2027', 'Inactive'],
-                ['CUSTOM-STU-100', 'Casey', 'Example', 'casey.custom@example.com', '09170000002', 'IMPORT-SEC-1', 'BSCS', '3', '2026-2027', 'Active'],
+                ['90000021', 'Avery', 'Example', 'avery.custom@example.com', '09170000001', 'IMPORT-SEC-1', 'BSCS', '3', '2026-2027', 'Inactive'],
+                ['90000021', 'Casey', 'Example', 'casey.custom@example.com', '09170000002', 'IMPORT-SEC-1', 'BSCS', '3', '2026-2027', 'Active'],
             ]
             preview = self.client.post('/api/users/import/preview/', {
                 'role': 'student',
@@ -2848,7 +3034,7 @@ class StudentWorkbookImportTests(TestCase):
             self.assertEqual(payload['duplicate_rows'], 1)
             self.assertEqual(payload['rows'][0]['validation_status'], 'Valid')
             self.assertEqual(payload['rows'][1]['validation_status'], 'Duplicate')
-            self.assertFalse(User.objects.filter(student_id='CUSTOM-STU-100').exists())
+            self.assertFalse(User.objects.filter(student_id='90000021').exists())
 
             confirmed = self.client.post('/api/users/import/confirm/', {
                 'role': 'student',
@@ -2858,7 +3044,7 @@ class StudentWorkbookImportTests(TestCase):
             self.assertEqual(confirmed.status_code, 201, confirmed.json())
             self.assertEqual(confirmed.json()['successfully_imported'], 1)
             self.assertEqual(confirmed.json()['skipped'], 1)
-            student = User.objects.get(student_id='CUSTOM-STU-100')
+            student = User.objects.get(student_id='90000021')
             self.assertEqual(student.email, 'avery.custom@example.com')
             self.assertEqual(student.contact_number, '09170000001')
             self.assertEqual(student.section, self.section)
@@ -2874,13 +3060,13 @@ class StudentWorkbookImportTests(TestCase):
             }, format='multipart')
             self.assertEqual(repeated.status_code, 200, repeated.json())
             self.assertEqual(repeated.json()['successfully_imported'], 0)
-            self.assertEqual(User.objects.filter(student_id='CUSTOM-STU-100').count(), 1)
+            self.assertEqual(User.objects.filter(student_id='90000021').count(), 1)
 
         def test_instructor_csv_import_preserves_nfc_and_primary_section_assignment(self):
             self.client.force_authenticate(user=self.admin)
             csv_content = (
                 'Instructor/Employee ID,First Name,Last Name,Email,Contact Number,Assigned Sections,Account Status\n'
-                'CUSTOM-INS-100,Rae,Santos,rae.custom@example.com,09170000003,IMPORT-SEC-1,Active\n'
+                '91000400,Rae,Santos,rae.custom@example.com,09170000003,IMPORT-SEC-1,Active\n'
             )
             uploaded_file = SimpleUploadedFile('custom-instructors.csv', csv_content.encode(), content_type='text/csv')
             preview = self.client.post('/api/users/import/preview/', {
@@ -2890,7 +3076,7 @@ class StudentWorkbookImportTests(TestCase):
 
             self.assertEqual(preview.status_code, 200, preview.json())
             self.assertEqual(preview.json()['valid_rows'], 1)
-            self.assertFalse(User.objects.filter(instructor_id='CUSTOM-INS-100').exists())
+            self.assertFalse(User.objects.filter(instructor_id='91000400').exists())
 
             confirmed = self.client.post('/api/users/import/confirm/', {
                 'role': 'instructor',
@@ -2898,7 +3084,7 @@ class StudentWorkbookImportTests(TestCase):
             }, format='multipart')
 
             self.assertEqual(confirmed.status_code, 201, confirmed.json())
-            instructor = User.objects.get(instructor_id='CUSTOM-INS-100')
+            instructor = User.objects.get(instructor_id='91000400')
             self.assertEqual(instructor.contact_number, '09170000003')
             self.assertTrue(instructor.assigned_sections.filter(pk=self.section.pk).exists())
             self.assertEqual(Section.objects.get(pk=self.section.pk).instructor, self.primary_instructor)
@@ -2949,7 +3135,7 @@ class StudentWorkbookImportTests(TestCase):
             student_template = self.client.get('/api/users/import/template/?role=student&file_format=xlsx')
             student_workbook = load_workbook(BytesIO(student_template.content))
             student_workbook.active.append([
-                'STYLED-STU-100', 'Avery', 'Workbook', 'avery.styled@example.com', '',
+                '90000136', 'Avery', 'Workbook', 'avery.styled@example.com', '',
             ])
             student_data = BytesIO()
             student_workbook.save(student_data)
@@ -2962,12 +3148,12 @@ class StudentWorkbookImportTests(TestCase):
             self.assertEqual(student_preview.status_code, 200, student_preview.json())
             self.assertEqual(student_preview.json()['valid_rows'], 1)
             self.assertEqual(student_preview.json()['rows'][0]['sections'], [])
-            self.assertFalse(User.objects.filter(student_id='STYLED-STU-100').exists())
+            self.assertFalse(User.objects.filter(student_id='90000136').exists())
 
             instructor_template = self.client.get('/api/users/import/template/?role=instructor&file_format=xlsx')
             instructor_workbook = load_workbook(BytesIO(instructor_template.content))
             instructor_workbook.active.append([
-                'STYLED-INS-100', 'Rae', 'Workbook', 'rae.styled@example.com', 'IMPORT-SEC-1',
+                '90000135', 'Rae', 'Workbook', 'rae.styled@example.com', 'IMPORT-SEC-1',
             ])
             instructor_data = BytesIO()
             instructor_workbook.save(instructor_data)
@@ -2980,17 +3166,17 @@ class StudentWorkbookImportTests(TestCase):
             self.assertEqual(instructor_preview.status_code, 200, instructor_preview.json())
             self.assertEqual(instructor_preview.json()['valid_rows'], 1)
             self.assertEqual(instructor_preview.json()['rows'][0]['sections'], ['Import Section One'])
-            self.assertFalse(User.objects.filter(instructor_id='STYLED-INS-100').exists())
+            self.assertFalse(User.objects.filter(instructor_id='90000135').exists())
 
         def test_multiple_student_files_combine_simple_required_and_optional_section_rows(self):
             self.client.force_authenticate(user=self.admin)
             first_content = (
                 b'student_id,first_name,last_name,email\n'
-                b'MULTI-STU-100,Avery,Example,avery.multi@example.com\n'
+                b'91000100,Avery,Example,avery.multi@example.com\n'
             )
             second_content = (
                 b'student_id,first_name,last_name,email,section\n'
-                b'MULTI-STU-101,Casey,Example,casey.multi@example.com,IMPORT-SEC-1\n'
+                b'91000101,Casey,Example,casey.multi@example.com,IMPORT-SEC-1\n'
             )
             first_file = SimpleUploadedFile(
                 'students-no-section.csv',
@@ -3013,7 +3199,7 @@ class StudentWorkbookImportTests(TestCase):
             self.assertEqual(preview.json()['valid_rows'], 2)
             self.assertEqual(preview.json()['rows'][0]['sections'], [])
             self.assertEqual(preview.json()['rows'][1]['sections'], ['Import Section One'])
-            self.assertFalse(User.objects.filter(student_id__in=['MULTI-STU-100', 'MULTI-STU-101']).exists())
+            self.assertFalse(User.objects.filter(student_id__in=['91000100', '91000101']).exists())
 
             confirmed = self.client.post('/api/users/import/confirm/', {
                 'role': 'student',
@@ -3025,7 +3211,7 @@ class StudentWorkbookImportTests(TestCase):
 
             self.assertEqual(confirmed.status_code, 201, confirmed.json())
             self.assertEqual(confirmed.json()['successfully_imported'], 2)
-            students = list(User.objects.filter(student_id__in=['MULTI-STU-100', 'MULTI-STU-101']).order_by('student_id'))
+            students = list(User.objects.filter(student_id__in=['91000100', '91000101']).order_by('student_id'))
             self.assertIsNone(students[0].section)
             self.assertEqual(students[1].section, self.section)
             self.assertTrue(all(student.has_usable_password() is False and student.nfc_uid is None for student in students))
@@ -3039,11 +3225,11 @@ class StudentWorkbookImportTests(TestCase):
             )
             first_content = (
                 b'instructor_id,first_name,last_name,email,sections\n'
-                b'MULTI-INS-100,Rae,Santos,rae.multi@example.com,IMPORT-SEC-1;IMPORT-SEC-2\n'
+                b'91000200,Rae,Santos,rae.multi@example.com,IMPORT-SEC-1;IMPORT-SEC-2\n'
             )
             second_content = (
                 b'instructor_id,first_name,last_name,email\n'
-                b'MULTI-INS-101,Sam,Lee,sam.multi@example.com\n'
+                b'91000201,Sam,Lee,sam.multi@example.com\n'
             )
             preview = self.client.post('/api/users/import/preview/', {
                 'role': 'instructor',
@@ -3068,8 +3254,8 @@ class StudentWorkbookImportTests(TestCase):
             }, format='multipart')
 
             self.assertEqual(confirmed.status_code, 201, confirmed.json())
-            first = User.objects.get(instructor_id='MULTI-INS-100')
-            second = User.objects.get(instructor_id='MULTI-INS-101')
+            first = User.objects.get(instructor_id='91000200')
+            second = User.objects.get(instructor_id='91000201')
             self.assertEqual(set(first.assigned_sections.values_list('pk', flat=True)), {self.section.pk, second_section.pk})
             self.assertFalse(second.assigned_sections.exists())
             self.assertEqual(self.section.instructor, self.primary_instructor)
@@ -3081,12 +3267,12 @@ class StudentWorkbookImportTests(TestCase):
             self.client.force_authenticate(user=self.admin)
             first_content = (
                 b'student_id,first_name,last_name,email,section\n'
-                b'DUP-BATCH-100,Avery,Valid,dup.batch@example.com,\n'
+                b'91000300,Avery,Valid,dup.batch@example.com,\n'
             )
             second_content = (
                 b'student_id,first_name,last_name,email,section\n'
-                b'DUP-BATCH-100,Casey,Duplicate,casey.duplicate@example.com,\n'
-                b'DUP-BATCH-101,Robin,Duplicate,dup.batch@example.com,\n'
+                b'91000300,Casey,Duplicate,casey.duplicate@example.com,\n'
+                b'91000301,Robin,Duplicate,dup.batch@example.com,\n'
                 b'BAD-BATCH-102,Jamie,Invalid,not-an-email,\n'
                 b',Missing,Identifier,missing.identifier@example.com,Unknown Section\n'
             )
@@ -3106,7 +3292,7 @@ class StudentWorkbookImportTests(TestCase):
             self.assertEqual(payload['rows'][1]['file'], 'batch-two.csv')
             self.assertIn('valid email', ' '.join(error['message'] for error in payload['errors']))
             self.assertIn('No existing Section', ' '.join(error['message'] for error in payload['errors']))
-            self.assertFalse(User.objects.filter(student_id__startswith='DUP-BATCH-').exists())
+            self.assertFalse(User.objects.filter(student_id__in=['91000300', '91000301']).exists())
             self.assertFalse(User.objects.filter(student_id='BAD-BATCH-102').exists())
 
         def test_import_endpoints_reject_students_and_instructors(self):
@@ -3115,7 +3301,7 @@ class StudentWorkbookImportTests(TestCase):
                 email='custom-import-student@example.com',
                 password='StudentPassword-123',
                 role=User.RoleChoices.STUDENT,
-                student_id='CUSTOM-IMPORT-STUDENT',
+                student_id='90000019',
             )
             self.client.force_authenticate(user=student)
             student_response = self.client.get('/api/users/import/template/?role=student')
@@ -3137,7 +3323,7 @@ class InstructorAccessLogTests(TestCase):
             email='access-log-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='ACCESS-LOG-INSTRUCTOR',
+            instructor_id='90000001',
             nfc_uid='INSTRUCTOR-ACCESS-UID',
         )
         self.section_a = Section.objects.create(section_name='Log Section A', instructor=self.instructor)
@@ -3149,7 +3335,7 @@ class InstructorAccessLogTests(TestCase):
             email='access-log-student-a@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='LOG-STUDENT-A',
+            student_id='90000071',
             first_name='Casey',
             last_name='Alpha',
             section=self.section_a,
@@ -3160,7 +3346,7 @@ class InstructorAccessLogTests(TestCase):
             email='access-log-student-b@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='LOG-STUDENT-B',
+            student_id='90000072',
             first_name='Jordan',
             last_name='Beta',
             section=self.section_b,
@@ -3171,7 +3357,7 @@ class InstructorAccessLogTests(TestCase):
             email='access-log-outside-student@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='LOG-STUDENT-OUTSIDE',
+            student_id='90000073',
             section=self.unrelated_section,
             nfc_uid='OUTSIDE-ACCESS-UID',
         )
@@ -3256,7 +3442,7 @@ class InstructorAccessLogTests(TestCase):
             self.old_log.pk,
         })
         serialized = next(entry for entry in results if entry['id'] == self.success_log.pk)
-        self.assertEqual(serialized['student_id'], 'LOG-STUDENT-A')
+        self.assertEqual(serialized['student_id'], '90000071')
         self.assertEqual(serialized['student_name'], 'Casey Alpha')
         self.assertEqual(serialized['section_name'], 'Log Section A')
         self.assertNotIn('nfc_uid', serialized)
@@ -3416,7 +3602,7 @@ class StudentAccessLogsTests(TestCase):
             role='student',
             first_name='Student',
             last_name='One',
-            student_id='S001',
+            student_id='90000113',
         )
         self.other_student = User.objects.create_user(
             username='student2',
@@ -3425,7 +3611,7 @@ class StudentAccessLogsTests(TestCase):
             role='student',
             first_name='Student',
             last_name='Two',
-            student_id='S002',
+            student_id='90000114',
         )
         AccessLog.objects.create(user=self.student, status='success', cabinet_name='Cabinet A', reason='Entry granted', nfc_uid='ABC123')
         AccessLog.objects.create(user=self.other_student, status='failed', cabinet_name='Cabinet B', reason='Denied', nfc_uid='XYZ999')
@@ -3578,7 +3764,7 @@ class PasswordChangeApiTests(TestCase):
             email='password-change-student@example.com',
             password='Current-Password-123!',
             role=User.RoleChoices.STUDENT,
-            student_id='PASS-CHANGE-001',
+            student_id='90000093',
         )
         self.client.force_authenticate(self.user)
 
@@ -3602,7 +3788,7 @@ class PasswordChangeApiTests(TestCase):
             email='password-change-instructor@example.com',
             password='Current-Password-123!',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='PASS-CHANGE-INSTRUCTOR',
+            instructor_id='90000094',
         )
 
         for user in (self.user, instructor):
@@ -3669,7 +3855,7 @@ class PasswordResetFlowTests(TestCase):
             role=User.RoleChoices.STUDENT,
             first_name='Student',
             last_name='A',
-            student_id='STU-001',
+            student_id='90000130',
             nfc_uid='NFC-USER-001',
         )
         self.student_b = User.objects.create_user(
@@ -3679,7 +3865,7 @@ class PasswordResetFlowTests(TestCase):
             role=User.RoleChoices.STUDENT,
             first_name='Student',
             last_name='B',
-            student_id='STU-002',
+            student_id='90000131',
             nfc_uid='NFC-USER-002',
         )
 
@@ -3727,11 +3913,11 @@ class PasswordResetFlowTests(TestCase):
         payload = queue.json()
         self.assertEqual(payload['count'], 2)
         by_reference = {item['account_reference'] for item in payload['results']}
-        self.assertIn('•••-001', by_reference)
-        self.assertIn('•••-002', by_reference)
+        self.assertIn('•••0130', by_reference)
+        self.assertIn('•••0131', by_reference)
         serialized = json.dumps(payload)
-        self.assertNotIn('STU-001', serialized)
-        self.assertNotIn('STU-002', serialized)
+        self.assertNotIn('90000130', serialized)
+        self.assertNotIn('90000131', serialized)
         self.assertNotIn('NFC-USER-', serialized)
         self.assertNotIn('reset_authorization', serialized)
 
@@ -3771,7 +3957,7 @@ class PasswordResetFlowTests(TestCase):
 
     def test_password_reset_request_is_bound_to_user_and_status_issues_authorization_after_nfc(self):
         response = self.client.post('/api/auth/password-reset/request/', {
-            'student_id': 'STU-001',
+            'student_id': '90000130',
             'email': 'student-a@example.com',
         }, format='json')
 
@@ -3838,20 +4024,20 @@ class PasswordResetFlowTests(TestCase):
 
     def test_valid_and_invalid_account_requests_have_generic_same_shape(self):
         valid_response = self.client.post('/api/auth/password-reset/request/', {
-            'student_id': 'STU-001',
+            'student_id': '90000130',
             'email': 'student-a@example.com',
         }, format='json')
         invalid_responses = [
             self.client.post('/api/auth/password-reset/request/', {
-                'student_id': 'STU-001',
+                'student_id': '90000130',
                 'email': self.student_b.email,
             }, format='json'),
             self.client.post('/api/auth/password-reset/request/', {
-                'student_id': 'UNKNOWN-STUDENT',
+                'student_id': '90000139',
                 'email': 'student-a@example.com',
             }, format='json'),
             self.client.post('/api/auth/password-reset/request/', {
-                'student_id': 'UNKNOWN-STUDENT',
+                'student_id': '90000139',
                 'email': 'other@example.com',
             }, format='json'),
         ]
@@ -3905,7 +4091,7 @@ class PasswordResetFlowTests(TestCase):
             role=User.RoleChoices.STUDENT,
             first_name='Student',
             last_name='No Card',
-            student_id='STU-NO-CARD',
+            student_id='90000132',
             nfc_uid=None,
         )
 
@@ -3932,11 +4118,11 @@ class PasswordResetFlowTests(TestCase):
         invalid_payloads = [
             {},
             {'student_id': '', 'email': 'student-a@example.com'},
-            {'student_id': 'STU-001'},
-            {'student_id': ['STU-001'], 'email': 'student-a@example.com'},
-            {'student_id': 'STU-001', 'email': ['student-a@example.com']},
+            {'student_id': '90000130'},
+            {'student_id': ['90000130'], 'email': 'student-a@example.com'},
+            {'student_id': '90000130', 'email': ['student-a@example.com']},
             {'student_id': '   ', 'email': 'student-a@example.com'},
-            {'student_id': 'STU-001', 'email': 'not-an-email'},
+            {'student_id': '90000130', 'email': 'not-an-email'},
         ]
 
         for payload in invalid_payloads:
@@ -3954,11 +4140,11 @@ class PasswordResetFlowTests(TestCase):
 
     def test_invalid_account_details_do_not_leak_through_cabinet_handoff(self):
         valid_response = self.client.post('/api/auth/password-reset/request/', {
-            'student_id': 'STU-001',
+            'student_id': '90000130',
             'email': 'student-a@example.com',
         }, format='json')
         invalid_response = self.client.post('/api/auth/password-reset/request/', {
-            'student_id': 'STU-001',
+            'student_id': '90000130',
             'email': 'wrong@example.com',
         }, format='json')
 
@@ -3996,7 +4182,7 @@ class PasswordResetFlowTests(TestCase):
 
     def test_nfc_verification_requires_exact_owner_and_does_not_accept_student_id(self):
         response = self.client.post('/api/auth/password-reset/request/', {
-            'student_id': 'STU-002',
+            'student_id': '90000131',
             'email': 'student-b@example.com',
         }, format='json')
 
@@ -4392,7 +4578,7 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(response.status_code, 200, response.json())
         result = next(item for item in response.json()['results'] if item['id'] == event.pk)
         self.assertEqual(result['student_name'], 'Student A')
-        self.assertEqual(result['account_reference'], '•••-001')
+        self.assertEqual(result['account_reference'], '•••0130')
         self.assertEqual(result['event_type'], PasswordRecoveryAuditEvent.EventType.NFC_VERIFIED)
         self.assertEqual(result['request_status'], PasswordResetRequest.StatusChoices.PENDING)
         self.assertNotIn('request_id', result)
@@ -4547,7 +4733,7 @@ class CabinetEventAPITests(TestCase):
             role=User.RoleChoices.STUDENT,
             first_name='Avery',
             last_name='Student',
-            student_id='CAB-EVENT-001',
+            student_id='90000013',
             nfc_uid='CARD-CAB-EVENT-001',
             section=self.section,
         )
@@ -4556,7 +4742,7 @@ class CabinetEventAPITests(TestCase):
             email='cabinet-event-other@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='CAB-EVENT-002',
+            student_id='90000014',
         )
         opened_at = timezone.now() - timedelta(seconds=12)
         self.session = CabinetSession.objects.create(station='Station 1', status=CabinetSession.StatusChoices.CLOSED)
@@ -4592,7 +4778,7 @@ class CabinetEventAPITests(TestCase):
         self.assertEqual([entry['id'] for entry in payload], [self.event.pk])
         self.assertEqual(payload[0]['user'], self.student.pk)
         self.assertEqual(payload[0]['user_name'], 'Avery Student')
-        self.assertEqual(payload[0]['user_identifier'], 'CAB-EVENT-001')
+        self.assertEqual(payload[0]['user_identifier'], '90000013')
         self.assertEqual(payload[0]['role'], User.RoleChoices.STUDENT)
         self.assertEqual(payload[0]['section_name'], 'Cabinet Events A')
         self.assertEqual(payload[0]['station'], 'Station 1')
@@ -4669,7 +4855,7 @@ class UserProfileAccessLogTests(TestCase):
             email='profile-log-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='PROFILE-LOG-INSTRUCTOR',
+            instructor_id='90000104',
         )
         self.section = Section.objects.create(
             section_name='Profile Log Section',
@@ -4685,7 +4871,7 @@ class UserProfileAccessLogTests(TestCase):
             email='john@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='PROFILE-LOG-JOHN',
+            student_id='90000105',
             section=self.section,
         )
         self.mary = User.objects.create_user(
@@ -4693,7 +4879,7 @@ class UserProfileAccessLogTests(TestCase):
             email='mary@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='PROFILE-LOG-MARY',
+            student_id='90000106',
             section=self.mary_section,
         )
         self.john_logs = [
@@ -4837,7 +5023,7 @@ class AccessLogPhotoApiTests(TestCase):
             email='photo-student@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='PHOTO-001',
+            student_id='90000099',
         )
         self.access_log = AccessLog.objects.create(
             user=self.student,
@@ -4858,7 +5044,7 @@ class AccessLogPhotoApiTests(TestCase):
     def test_authorized_device_uploads_jpeg_to_existing_event(self):
         response = self.client.post(
             self.upload_url(),
-            {'image': self.jpeg_upload(), 'station': 'Forged station', 'student_id': 'FORGED'},
+            {'image': self.jpeg_upload(), 'station': 'Forged station', 'student_id': '90000044'},
             HTTP_X_API_KEY=self.device_api_key,
             format='multipart',
         )
@@ -5002,7 +5188,7 @@ class AccessLogPhotoApiTests(TestCase):
         image_path = f'/api/access-logs/{self.access_log.pk}/photo/image/'
         other_student = User.objects.create_user(
             username='photo-other-student', email='photo-other@example.com',
-            password='secret1234', role=User.RoleChoices.STUDENT, student_id='PHOTO-002',
+            password='secret1234', role=User.RoleChoices.STUDENT, student_id='90000100',
         )
         another_cabinet_log = AccessLog.objects.create(
             user=other_student,
@@ -5043,7 +5229,7 @@ class AccessLogPhotoApiTests(TestCase):
 
         instructor = User.objects.create_user(
             username='photo-instructor', email='photo-instructor@example.com',
-            password='secret1234', role=User.RoleChoices.INSTRUCTOR, instructor_id='PHOTO-INS-1',
+            password='secret1234', role=User.RoleChoices.INSTRUCTOR, instructor_id='90000102',
         )
         section = Section.objects.create(
             section_name='Photo Access Section', subject_code='PHOTO-101', instructor=instructor,
@@ -5063,7 +5249,7 @@ class AccessLogPhotoApiTests(TestCase):
         assigned_section.assigned_instructors.add(instructor)
         assigned_student = User.objects.create_user(
             username='photo-m2m-assigned-student', email='photo-m2m-assigned@example.com',
-            password='secret1234', role=User.RoleChoices.STUDENT, student_id='PHOTO-ASSIGNED-1',
+            password='secret1234', role=User.RoleChoices.STUDENT, student_id='90000101',
             section=assigned_section,
         )
         assigned_log = AccessLog.objects.create(
@@ -5085,7 +5271,7 @@ class AccessLogPhotoApiTests(TestCase):
 
         unrelated_instructor = User.objects.create_user(
             username='unrelated-photo-instructor', email='unrelated-photo@example.com',
-            password='secret1234', role=User.RoleChoices.INSTRUCTOR, instructor_id='PHOTO-INS-2',
+            password='secret1234', role=User.RoleChoices.INSTRUCTOR, instructor_id='90000103',
         )
         Section.objects.create(
             section_name='Unrelated Photo Section', subject_code='PHOTO-202', instructor=unrelated_instructor,
@@ -5254,6 +5440,111 @@ class AccessLogPhotoMigrationTests(TransactionTestCase):
         self.assertFalse(photo_model.objects.filter(access_log_id=self.access_log_id).exists())
 
 
+class NumericIdentifierMigrationTests(TransactionTestCase):
+    migrate_from = ('api', '0055_rename_api_cabinets_sessio_4d0c09_idx_api_cabinet_session_b26f43_idx_and_more')
+    migrate_to = ('api', '0056_alter_user_administrator_id_alter_user_instructor_id_and_more')
+
+    def setUp(self):
+        MigrationExecutor(connection).migrate([self.migrate_from])
+        self.legacy_apps = MigrationExecutor(connection).loader.project_state([self.migrate_from]).apps
+
+    def tearDown(self):
+        executor = MigrationExecutor(connection)
+        if self.migrate_to not in executor.loader.applied_migrations:
+            LegacyUser = executor.loader.project_state([self.migrate_from]).apps.get_model('api', 'User')
+            LegacyUser.objects.filter(username__startswith='numeric-migration-').delete()
+        MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
+
+    def test_incompatible_legacy_id_stops_migration_without_changing_data(self):
+        LegacyUser = self.legacy_apps.get_model('api', 'User')
+        user = LegacyUser.objects.create(
+            username='numeric-migration-invalid',
+            email='numeric-migration-invalid@example.test',
+            password='!',
+            role='student',
+            student_id='LEGACY-001',
+        )
+
+        with self.assertRaisesRegex(RuntimeError, 'compatibility audit'):
+            MigrationExecutor(connection).migrate([self.migrate_to])
+
+        user.refresh_from_db()
+        self.assertEqual(user.student_id, 'LEGACY-001')
+        user.delete()
+        MigrationExecutor(connection).migrate([self.migrate_to])
+
+    def test_migration_preserves_leading_zero_ids_and_unrestricted_nfc_values(self):
+        LegacyUser = self.legacy_apps.get_model('api', 'User')
+        student = LegacyUser.objects.create(
+            username='numeric-migration-valid',
+            email='numeric-migration-valid@example.test',
+            password='!',
+            role='student',
+            student_id='00123456',
+            nfc_uid='LEGACY-GH-001',
+        )
+        instructor = LegacyUser.objects.create(
+            username='numeric-migration-instructor',
+            email='numeric-migration-instructor@example.test',
+            password='!',
+            role='instructor',
+            instructor_id='00001234',
+            nfc_uid='LEGACY-AF-002',
+        )
+        administrator = LegacyUser.objects.create(
+            username='numeric-migration-administrator',
+            email='numeric-migration-administrator@example.test',
+            password='!',
+            role='admin',
+            administrator_id='00000042',
+            nfc_uid='LEGACY-ADMIN-003',
+        )
+
+        MigrationExecutor(connection).migrate([self.migrate_to])
+        migrated_apps = MigrationExecutor(connection).loader.project_state([self.migrate_to]).apps
+        MigratedUser = migrated_apps.get_model('api', 'User')
+        expected = (
+            (student, User.RoleChoices.STUDENT, 'student_id', '00123456', 'LEGACY-GH-001'),
+            (instructor, User.RoleChoices.INSTRUCTOR, 'instructor_id', '00001234', 'LEGACY-AF-002'),
+            (administrator, User.RoleChoices.ADMIN, 'administrator_id', '00000042', 'LEGACY-ADMIN-003'),
+        )
+        for legacy_user, role, field, identifier, nfc_uid in expected:
+            with self.subTest(field=field):
+                migrated_user = MigratedUser.objects.get(pk=legacy_user.pk)
+                self.assertEqual(getattr(migrated_user, field), identifier)
+                self.assertEqual(migrated_user.nfc_uid, nfc_uid)
+                self.assertTrue(MigratedUser._meta.get_field(field).unique)
+                with self.assertRaises(IntegrityError):
+                    MigratedUser.objects.create(
+                        username=f'numeric-migration-duplicate-{field}',
+                        email=f'numeric-migration-duplicate-{field}@example.test',
+                        password='!', role=role, **{field: identifier},
+                    )
+                for invalid_id in ('12.34', '123\n'):
+                    with self.assertRaises(IntegrityError), connection.cursor() as cursor:
+                        cursor.execute(
+                            f'UPDATE api_user SET {field} = %s WHERE id = %s',
+                            [invalid_id, legacy_user.pk],
+                        )
+
+    def test_missing_role_required_id_stops_migration_without_changing_user(self):
+        LegacyUser = self.legacy_apps.get_model('api', 'User')
+        user = LegacyUser.objects.create(
+            username='numeric-migration-missing-required',
+            email='numeric-migration-missing-required@example.test',
+            password='!',
+            role='admin',
+            administrator_id=None,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, 'role-required institutional identifiers'):
+            MigrationExecutor(connection).migrate([self.migrate_to])
+
+        user.refresh_from_db()
+        self.assertIsNone(user.administrator_id)
+        user.delete()
+
+
 @override_settings(TAPTRACK_NFC_DEVICE_MAP=[
     {'device_id': 'CABINET1-STATION1', 'api_key': 'cabinet-device-test-key', 'station': 'Station 1', 'cabinet_name': 'Cabinet 1', 'active': True},
 ])
@@ -5272,7 +5563,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='station-status@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='STATION-STATUS-001',
+            student_id='90000128',
         )
         session = CabinetSession.objects.create(
             station='Station 1',
@@ -5286,8 +5577,8 @@ class CabinetDeviceIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 200, response.json())
         stations = response.json()['stations']
         self.assertEqual(
-            [(item['station'], item['status']) for item in stations],
-            [('Station 1', 'OCCUPIED'), ('Station 2', 'AVAILABLE')],
+            [(item['station'], item['status'], item['logical_status'], item['hardware_status']) for item in stations],
+            [('Station 1', 'OCCUPIED', 'OCCUPIED', 'UNVERIFIED'), ('Station 2', 'STATUS_UNKNOWN', 'AVAILABLE', 'UNVERIFIED')],
         )
         self.assertIsNone(stations[0]['active_session'])
         station_two_session = CabinetSession.objects.create(
@@ -5300,7 +5591,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='station-status-instructor@example.com',
             password='secret1234',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='STATION-STATUS-INSTRUCTOR',
+            instructor_id='90000129',
         )
         self.client.force_authenticate(user=instructor)
         instructor_response = self.client.get('/api/cabinet-sessions/station-status/')
@@ -5325,16 +5616,19 @@ class CabinetDeviceIntegrationTests(TestCase):
         session.status = CabinetSession.StatusChoices.CLOSED
         session.save(update_fields=['status', 'updated_at'])
         closed_response = self.client.get('/api/cabinet-sessions/station-status/')
-        self.assertEqual(closed_response.json()['stations'][0]['status'], 'AVAILABLE')
+        closed_station_one = closed_response.json()['stations'][0]
+        self.assertEqual(closed_station_one['status'], 'STATUS_UNKNOWN')
+        self.assertEqual(closed_station_one['logical_status'], 'AVAILABLE')
+        self.assertEqual(closed_station_one['hardware_status'], 'UNVERIFIED')
         self.assertEqual(closed_response.json()['stations'][1]['status'], 'OCCUPIED')
 
         station_two_session.status = CabinetSession.StatusChoices.CLOSED
         station_two_session.save(update_fields=['status', 'updated_at'])
         all_available_response = self.client.get('/api/cabinet-sessions/station-status/')
-        self.assertEqual(
-            [item['status'] for item in all_available_response.json()['stations']],
-            ['AVAILABLE', 'AVAILABLE'],
-        )
+        all_available_stations = all_available_response.json()['stations']
+        self.assertEqual([item['status'] for item in all_available_stations], ['STATUS_UNKNOWN', 'STATUS_UNKNOWN'])
+        self.assertEqual([item['logical_status'] for item in all_available_stations], ['AVAILABLE', 'AVAILABLE'])
+        self.assertEqual([item['hardware_status'] for item in all_available_stations], ['UNVERIFIED', 'UNVERIFIED'])
 
     @override_settings(DEBUG=True, TAPTRACK_CABINET_NAME='Cabinet 1', TAPTRACK_CABINET_STATIONS=['Station 1', 'Station 2'])
     def test_new_session_persists_opening_initiator_identity(self):
@@ -5343,7 +5637,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='opening-initiator@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='OPEN-INIT-001',
+            student_id='90000086',
             first_name='Mika',
             last_name='Reyes',
             nfc_uid='NEW-OPEN-UID',
@@ -5377,7 +5671,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             username='opening-status-admin',
             email='opening-status-admin@example.com',
             password='secret1234',
-            administrator_id='OPEN-ADMIN-001',
+            administrator_id='90000085',
         )
         self.client.force_authenticate(user=admin)
         response = self.client.get('/api/cabinet-sessions/station-status/')
@@ -5523,7 +5817,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='mock-station@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='MOCK-STATION-001',
+            student_id='90000074',
             nfc_uid='MOCK-STATION-UID',
         )
         scan = self.client.post(
@@ -5550,7 +5844,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='mock-station-two@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='MOCK-STATION-002',
+            student_id='90000075',
             nfc_uid='MOCK-STATION-UID-2',
         )
         second_scan = self.client.post(
@@ -5624,7 +5918,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='hardware-no-mock-station@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='HARDWARE-NO-MOCK-001',
+            student_id='90000045',
             nfc_uid='HARDWARE-READER-UID-001',
         )
 
@@ -5665,7 +5959,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='reader-bound@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='READER-BOUND-001',
+            student_id='90000107',
             nfc_uid='READER-BOUND-UID',
         )
 
@@ -5713,7 +6007,7 @@ class CabinetDeviceIntegrationTests(TestCase):
         call_command('loaddata', 'taptrack_test_data', verbosity=0)
 
         student = User.objects.get(username='taptrack_test_student')
-        self.assertEqual(student.student_id, 'TAPTRACK-TEST-001')
+        self.assertEqual(student.student_id, '990001')
         self.assertEqual(student.role, User.RoleChoices.STUDENT)
         self.assertIsNone(student.nfc_uid)
         self.assertFalse(student.has_usable_password())
@@ -5744,20 +6038,20 @@ class CabinetDeviceIntegrationTests(TestCase):
         }, HTTP_X_API_KEY=self.device_api_key, format='json')
         self.assertEqual(verification.status_code, 200, verification.json())
         self.assertEqual(verification.json()['name'], 'Jordan Santos')
-        self.assertEqual(verification.json()['student_id'], 'TAPTRACK-TEST-001')
+        self.assertEqual(verification.json()['student_id'], '990001')
         self.assertEqual(verification.json()['role'], 'student')
 
     def test_cabinet_registration_persists_student_and_card_in_django(self):
         response = self.client.post('/api/cabinet/register/', {
             'full_name': 'Cabinet Student',
-            'student_id': 'CAB-001',
+            'student_id': '90000008',
             'email': 'cabinet.student@example.com',
             'section': 'CAB-101',
             'nfc_uid': 'card-cabinet-001',
         }, HTTP_X_API_KEY=self.device_api_key, format='json')
 
         self.assertEqual(response.status_code, 201, response.json())
-        user = User.objects.get(student_id='CAB-001')
+        user = User.objects.get(student_id='90000008')
         self.assertEqual(user.nfc_uid, 'CARD-CABINET-001')
         self.assertEqual(user.section, self.section)
         self.assertFalse(user.has_usable_password())
@@ -5765,7 +6059,7 @@ class CabinetDeviceIntegrationTests(TestCase):
     def test_cabinet_registration_requires_device_api_key(self):
         response = self.client.post('/api/cabinet/register/', {
             'full_name': 'Cabinet Student',
-            'student_id': 'CAB-002',
+            'student_id': '90000009',
             'email': 'cabinet.student2@example.com',
             'nfc_uid': 'CARD-CABINET-002',
         }, format='json')
@@ -5779,7 +6073,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='cabinet-access@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='CAB-ACCESS-001',
+            student_id='90000010',
             nfc_uid='CARD-CABINET-ACCESS-001',
         )
         session = CabinetSession.objects.create(station='Station 1', status=CabinetSession.StatusChoices.OPEN)
@@ -5828,7 +6122,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='multi-station@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='MULTI-STATION-001',
+            student_id='90000078',
             nfc_uid='MULTI-STATION-UID',
         )
         station_one = CabinetSession.objects.create(station='Station 1', status=CabinetSession.StatusChoices.OPEN)
@@ -5863,7 +6157,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='workflow-participant@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='WORKFLOW-001',
+            student_id='90000142',
             nfc_uid='WORKFLOW-UID-001',
         )
         outsider = User.objects.create_user(
@@ -5871,7 +6165,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='workflow-outsider@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='WORKFLOW-002',
+            student_id='90000143',
             nfc_uid='WORKFLOW-UID-002',
         )
 
@@ -5986,7 +6280,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='cabinet-duplicate@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='CAB-ACCESS-DUPLICATE',
+            student_id='90000012',
             nfc_uid='CARD-CABINET-DUPLICATE',
         )
         session = CabinetSession.objects.create(station='Station 1', status=CabinetSession.StatusChoices.OPEN)
@@ -6012,7 +6306,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='cabinet-repeat@example.com',
             password='secret1234',
             role=User.RoleChoices.STUDENT,
-            student_id='CAB-ACCESS-002',
+            student_id='90000011',
             nfc_uid='CARD-CABINET-ACCESS-002',
         )
 
@@ -6155,7 +6449,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='pending-registration@example.com',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='PENDING-001',
+            student_id='90000095',
             nfc_uid=None,
             is_active=True,
             first_name='Roster',
@@ -6174,7 +6468,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             'token': 'registration-token',
             'role': 'student',
             'username': 'pending_student',
-            'student_id': 'PENDING-001',
+            'student_id': '90000095',
             'password': 'new-password-123',
             'confirm_password': 'new-password-123',
         })
@@ -6193,7 +6487,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             'token': 'registration-token',
             'role': 'student',
             'username': 'pending_student',
-            'student_id': 'PENDING-001',
+            'student_id': '90000095',
             'password': 'new-password-123',
             'confirm_password': 'new-password-123',
         })
@@ -6205,14 +6499,14 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='claimed.username@example.com',
             password='existing-password',
             role=User.RoleChoices.STUDENT,
-            student_id='CLAIMED-USERNAME-001',
+            student_id='90000016',
         )
         pending_student = User.objects.create_user(
             username='pending_username_owner',
             email='pending.username@example.com',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='PENDING-USERNAME-001',
+            student_id='90000098',
         )
         enrollment = NFCEnrollmentSession(
             nfc_uid='CARD-USERNAME-CONFLICT',
@@ -6253,7 +6547,7 @@ class CabinetDeviceIntegrationTests(TestCase):
         response = register_nfc_with_email_code(self.client, {
             'token': 'required-fields-token',
             'role': 'student',
-            'student_id': 'PENDING-REQUIRED-001',
+            'student_id': '90000097',
             'password': 'short',
             'confirm_password': 'short',
         })
@@ -6276,7 +6570,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             'token': 'unknown-student-token',
             'role': 'student',
             'username': 'unknown_student',
-            'student_id': 'DOES-NOT-EXIST',
+            'student_id': '90000028',
             'password': 'new-password-123',
             'confirm_password': 'new-password-123',
         })
@@ -6289,7 +6583,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='other-nfc-owner@example.com',
             password='existing-password',
             role=User.RoleChoices.STUDENT,
-            student_id='OWNER-001',
+            student_id='90000092',
             nfc_uid='CARD-ALREADY-ASSIGNED',
         )
         User.objects.create_user(
@@ -6297,7 +6591,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='pending-nfc-student@example.com',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='PENDING-002',
+            student_id='90000096',
             nfc_uid=None,
         )
         enrollment = NFCEnrollmentSession(
@@ -6313,7 +6607,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             'token': 'assigned-token',
             'role': 'student',
             'username': 'pending_nfc_student',
-            'student_id': 'PENDING-002',
+            'student_id': '90000096',
             'password': 'new-password-123',
             'confirm_password': 'new-password-123',
         })
@@ -6325,7 +6619,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             email='existing-account@example.com',
             password='existing-password',
             role=User.RoleChoices.STUDENT,
-            student_id='EXISTING-001',
+            student_id='90000034',
             nfc_uid=None,
         )
         enrollment = NFCEnrollmentSession(
@@ -6341,7 +6635,7 @@ class CabinetDeviceIntegrationTests(TestCase):
             'token': 'existing-account-token',
             'username': 'existing_account_student',
             'role': 'student',
-            'student_id': 'EXISTING-001',
+            'student_id': '90000034',
             'password': 'new-password-123',
             'confirm_password': 'new-password-123',
         })
@@ -6385,7 +6679,7 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='pending-no-card@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='NO-CARD-PENDING-001',
+            student_id='90000082',
         )
         pending.set_unusable_password()
         pending.save(update_fields=['password'])
@@ -6408,7 +6702,7 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='enrollment-expires@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='EXPIRES-600-001',
+            student_id='90000037',
             nfc_uid='ENROLLMENT-600-CARD',
         )
         pending.set_unusable_password()
@@ -6481,7 +6775,7 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='enrollment-student@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-STUDENT-001',
+            student_id='90000064',
             section=self.section,
             first_name='Taylor',
             last_name='Student',
@@ -6518,7 +6812,7 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='enrollment-instructor@example.test',
             password=None,
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='IDENTITY-INSTRUCTOR-001',
+            instructor_id='90000060',
             first_name='Rae',
             last_name='Instructor',
         )
@@ -6551,14 +6845,14 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='enrollment-privacy@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-PRIVACY-001',
+            student_id='90000062',
         )
         enrollment = self.make_enrollment('IDENTITY-PRIVACY-CARD', 'privacy-identity-token')
 
         student_before = User.objects.filter(pk=student.pk).values().get()
         access_log_count = AccessLog.objects.count()
         unknown = self.register(
-            'privacy-identity-token', 'student', 'student_id', 'NOT-A-REAL-ID',
+            'privacy-identity-token', 'student', 'student_id', '99999999',
             'unknown_user', 'Cobalt!93-RiverQuartz',
         )
         wrong_role = self.register(
@@ -6597,21 +6891,21 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='already-registered@example.test',
             password='ExistingPassword!901',
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-ALREADY-001',
+            student_id='90000056',
         )
         pending = User.objects.create_user(
             username='pending-duplicate-card',
             email='pending-duplicate-card@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-PENDING-002',
+            student_id='90000061',
         )
         existing_card_owner = User.objects.create_user(
             username='existing-card-owner',
             email='existing-card-owner@example.test',
             password='ExistingPassword!902',
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-CARD-OWNER-003',
+            student_id='90000058',
             nfc_uid='IDENTITY-DUPLICATE-CARD',
         )
         account_enrollment = self.make_enrollment('IDENTITY-ACCOUNT-CARD', 'already-registered-token')
@@ -6645,7 +6939,7 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='admin-assigned-card@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-ASSIGNED-001',
+            student_id='90000057',
             nfc_uid='IDENTITY-ADMIN-ASSIGNED-CARD',
         )
         wrong_card = self.make_enrollment('IDENTITY-DIFFERENT-CARD', 'different-card-token')
@@ -6688,7 +6982,7 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='inactive-enrollment@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-INACTIVE-001',
+            student_id='90000059',
             is_active=False,
         )
         enrollment = self.make_enrollment('IDENTITY-INACTIVE-CARD', 'inactive-enrollment-token')
@@ -6711,7 +7005,7 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='enrollment-token-student@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-TOKEN-001',
+            student_id='90000065',
         )
         expired = self.make_enrollment('IDENTITY-EXPIRED-TOKEN-CARD', 'expired-enrollment-token')
         expired.expires_at = timezone.now() - timedelta(seconds=1)
@@ -6744,7 +7038,7 @@ class NFCEnrollmentRegistrationTests(TestCase):
             email='enrollment-rollback@example.test',
             password=None,
             role=User.RoleChoices.STUDENT,
-            student_id='IDENTITY-ROLLBACK-001',
+            student_id='90000063',
         )
         enrollment = self.make_enrollment('IDENTITY-ROLLBACK-CARD', 'rollback-registration-token')
 

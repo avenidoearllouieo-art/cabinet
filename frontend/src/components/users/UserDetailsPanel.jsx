@@ -34,11 +34,11 @@ export default function UserDetailsPanel({ user }) {
     ? user?.student_id || user?.id
     : role === 'instructor'
       ? user?.instructor_id || user?.id
-      : user?.id
+      : user?.administrator_id || user?.id
   const identifierLabel = role === 'student'
-    ? 'Student ID / User ID'
+    ? 'Student ID'
     : role === 'instructor'
-      ? 'Instructor ID / User ID'
+      ? (user?.instructor_id ? 'Instructor ID' : 'User ID')
       : 'User ID'
   const registered = typeof user?.nfc_registered === 'boolean'
     ? user.nfc_registered
@@ -48,18 +48,35 @@ export default function UserDetailsPanel({ user }) {
     : (user?.registration_status || (user?.username ? 'registered' : 'pending_registration')) === 'registered'
       ? 'Registered'
       : 'Pending Registration'
-  const details = [
+  const common = [
     ['Full name', fullName || 'Not available'],
+    [identifierLabel, identifier ?? 'Not available'],
     ['Username', user?.username || 'Not available'],
     ['Email address', user?.email || 'Not available'],
-    [identifierLabel, identifier ?? 'Not available'],
-    ['Account role', roleLabel(user?.role)],
-    ['Assigned section(s)', assignedSectionNames(user || {}, role)],
-    ['Account status', user?.is_active == null ? 'Not available' : user.is_active ? 'Active' : 'Inactive'],
-    ['Registration status', accountRegistrationStatus],
-    ['NFC registration', registered ? 'Registered' : 'Not registered'],
-    ['Date joined', joinedDate(user || {})],
   ]
+  const details = role === 'student'
+    ? [
+      ...common,
+      ['Section', user?.section_name || 'Not assigned'],
+      ['Year level', user?.section_year_level || 'Not available'],
+      ['Account status', user?.is_active == null ? 'Not available' : user.is_active ? 'Active' : 'Inactive'],
+      ['Registration status', accountRegistrationStatus],
+      ['NFC registration status', registered ? 'Registered' : 'Not registered'],
+    ]
+    : role === 'instructor'
+      ? [
+        ...common,
+        ['Assigned sections', assignedSectionNames(user || {}, role)],
+        ['Account status', user?.is_active == null ? 'Not available' : user.is_active ? 'Active' : 'Inactive'],
+        ['NFC registration status', registered ? 'Registered' : 'Not registered'],
+      ]
+      : [
+        ...common,
+        ['Administrator role', roleLabel(user?.role)],
+        ['Account status', user?.is_active == null ? 'Not available' : user.is_active ? 'Active' : 'Inactive'],
+        ['Registration date', joinedDate(user || {})],
+        ['NFC registration status', registered ? 'Registered' : 'Not applicable'],
+      ]
 
   return (
     <ExpandedDetailsGrid

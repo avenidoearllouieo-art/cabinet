@@ -40,6 +40,9 @@ export default function StudentAccessLogs() {
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [cabinetFilter, setCabinetFilter] = useState('')
+  const [stationFilter, setStationFilter] = useState('all')
+  const [accessTypeFilter, setAccessTypeFilter] = useState('all')
+  const [dateFilter, setDateFilter] = useState('')
   const [page, setPage] = useState(1)
   const [pageCount, setPageCount] = useState(1)
   const [selectedLog, setSelectedLog] = useState(null)
@@ -61,6 +64,9 @@ export default function StudentAccessLogs() {
       if (query.trim()) params.search = query.trim()
       if (statusFilter !== 'all') params.status = statusFilter
       if (cabinetFilter) params.cabinet_name = cabinetFilter
+      if (stationFilter !== 'all') params.station = stationFilter
+      if (accessTypeFilter !== 'all') params.access_type = accessTypeFilter
+      if (dateFilter) { params.access_time_after = dateFilter; params.access_time_before = dateFilter }
 
       const response = await api.get('/access-logs/', { params })
       const data = response.data || {}
@@ -74,7 +80,7 @@ export default function StudentAccessLogs() {
     } finally {
       setLoading(false)
     }
-  }, [cabinetFilter, page, query, statusFilter])
+  }, [cabinetFilter, stationFilter, accessTypeFilter, dateFilter, page, query, statusFilter])
 
   useEffect(() => {
     const timeoutId = window.setTimeout(fetchStats, 0)
@@ -102,9 +108,14 @@ export default function StudentAccessLogs() {
       render: (value) => formatDate(value),
     },
     {
-      key: 'cabinet_name',
-      label: 'Cabinet',
-      render: (value) => value || 'Not recorded',
+      key: 'station',
+      label: 'Station',
+      render: (value, row) => value || row.station || 'Not recorded',
+    },
+    {
+      key: 'access_type',
+      label: 'Access Type',
+      render: (value, row) => value || row.access_type || 'Access Event',
     },
     {
       key: 'status',
@@ -114,7 +125,7 @@ export default function StudentAccessLogs() {
     {
       key: 'photo_capture_status',
       label: 'Photo',
-      render: (value, row) => <AccessLogPhotoPanel eventId={row.id} captureStatus={value} allowImage compact />,
+      render: (value, row) => <AccessLogPhotoPanel eventId={row.id} captureStatus={value} allowImage compact event={row} />,
     },
     {
       key: 'actions',
@@ -152,7 +163,7 @@ export default function StudentAccessLogs() {
             <h2 className="text-lg font-semibold text-[#111827]">Access History</h2>
             <p className="text-sm text-[#6B7280]">Search your records and open details for any cabinet activity.</p>
           </div>
-          <div className="text-sm text-slate-500">Showing {logs.length} recent entries</div>
+          <div className="text-sm text-slate-500">{logs.length} records on this page · Page {page} of {pageCount}</div>
         </div>
 
         <div className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -176,22 +187,28 @@ export default function StudentAccessLogs() {
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Cabinet</label>
-            <select
-              value={cabinetFilter}
-              onChange={(event) => {
-                setPage(1)
-                setCabinetFilter(event.target.value)
-              }}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none transition-all focus:border-transparent focus:ring-2 focus:ring-blue-900"
-            >
+            <select value={cabinetFilter} onChange={(event) => { setPage(1); setCabinetFilter(event.target.value) }} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none transition-all focus:border-transparent focus:ring-2 focus:ring-blue-900">
               <option value="">All Cabinets</option>
-              {uniqueCabinets.map((cabinet) => (
-                <option key={cabinet} value={cabinet}>
-                  {cabinet}
-                </option>
-              ))}
+              {uniqueCabinets.map((cabinet) => <option key={cabinet} value={cabinet}>{cabinet}</option>)}
             </select>
           </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Station</label>
+            <select value={stationFilter} onChange={(event) => { setPage(1); setStationFilter(event.target.value) }} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-900">
+              <option value="all">All Stations</option><option value="Station 1">Station 1</option><option value="Station 2">Station 2</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Access Type</label>
+            <select value={accessTypeFilter} onChange={(event) => { setPage(1); setAccessTypeFilter(event.target.value) }} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-900">
+              <option value="all">All Access Types</option><option value="Cabinet Opened">Cabinet Opened</option><option value="Cabinet Closed">Cabinet Closed</option><option value="Cabinet Unlock">Cabinet Unlock</option><option value="Access Denied">Access Denied</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Date</label>
+            <input type="date" value={dateFilter} onChange={(event) => { setPage(1); setDateFilter(event.target.value) }} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" />
+          </div>
+          {(query || statusFilter !== 'all' || cabinetFilter || stationFilter !== 'all' || accessTypeFilter !== 'all' || dateFilter) && <button type="button" onClick={() => { setQuery(''); setStatusFilter('all'); setCabinetFilter(''); setStationFilter('all'); setAccessTypeFilter('all'); setDateFilter(''); setPage(1) }} className="min-h-10 self-end rounded-lg border border-slate-200 px-3 text-sm font-semibold text-[#002B5B]">Reset Filters</button>}
         </div>
 
         <DataTable

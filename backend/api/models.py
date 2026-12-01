@@ -7,6 +7,7 @@ import uuid
 import os
 import re
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.utils import timezone
 import secrets
 import hashlib
@@ -107,9 +108,10 @@ class User(AbstractUser):
     # Allow both student and instructor identifiers. Make them optional
     # at the DB level to ease migrations; enforce role-specific
     # requirements in `clean()` below.
-    student_id = models.CharField(max_length=50, unique=True, null=True, blank=True)
-    instructor_id = models.CharField(max_length=50, unique=True, null=True, blank=True)
-    administrator_id = models.CharField(max_length=50, unique=True, null=True, blank=True)
+    numeric_id_validator = RegexValidator(regex=r'^[0-9]+\Z', message='ID must contain numbers only.')
+    student_id = models.CharField(max_length=50, unique=True, null=True, blank=True, validators=[numeric_id_validator])
+    instructor_id = models.CharField(max_length=50, unique=True, null=True, blank=True, validators=[numeric_id_validator])
+    administrator_id = models.CharField(max_length=50, unique=True, null=True, blank=True, validators=[numeric_id_validator])
     email = models.EmailField(unique=True)
     role = models.CharField(
         max_length=20,
@@ -159,10 +161,8 @@ class User(AbstractUser):
         return display_name
 
     def clean(self):
-        # Students may await NFC enrollment; staff cabinet roles require a UID.
-        if self.role == self.RoleChoices.INSTRUCTOR and not getattr(self, '_allow_unassigned_nfc_for_import', False):
-            if not self.nfc_uid:
-                raise ValidationError({'nfc_uid': 'NFC UID is required for users with this role.'})
+        # NFC credentials are assigned only by the authorized physical enrollment workflow.
+        # Ordinary account creation and profile updates may leave NFC unassigned.
 
         # Role-specific identifier requirements
         if self.role == self.RoleChoices.STUDENT and not self.student_id:
@@ -183,6 +183,11 @@ class User(AbstractUser):
 
     class Meta:
         ordering = ['last_name', 'first_name']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(student_id__isnull=True) | models.Q(student_id='') | models.Q(student_id__regex=r'^[0-9]+\Z'), name='student_id_numeric_only'),
+            models.CheckConstraint(condition=models.Q(instructor_id__isnull=True) | models.Q(instructor_id='') | models.Q(instructor_id__regex=r'^[0-9]+\Z'), name='instructor_id_numeric_only'),
+            models.CheckConstraint(condition=models.Q(administrator_id__isnull=True) | models.Q(administrator_id='') | models.Q(administrator_id__regex=r'^[0-9]+\Z'), name='administrator_id_numeric_only'),
+        ]
         permissions = [
             ('provision_administrator', 'Can provision administrator accounts'),
         ]

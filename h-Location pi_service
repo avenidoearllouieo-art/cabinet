@@ -1,0 +1,16 @@
+[1mdiff --git a/pi_service/nfc_service.py b/pi_service/nfc_service.py[m
+[1mindex b769757..19993cf 100644[m
+[1m--- a/pi_service/nfc_service.py[m
+[1m+++ b/pi_service/nfc_service.py[m
+[36m@@ -129,7 +129,10 @@[m [mWORKFLOW_PROXY_TOKEN_PATTERN = re.compile(r'[0-9a-f]{64}')[m
+ PASSWORD_RECOVERY_MAX_REQUEST_ID_LENGTH = 128[m
+ PASSWORD_RECOVERY_DEFAULT_TTL_SECONDS = 120[m
+ PASSWORD_RECOVERY_MAX_TTL_SECONDS = 300[m
+[31m-PHOTO_CAPTURE_URL = 'http://192.168.1.61/capture'[m
+[32m+[m[32mPHOTO_CAPTURE_URL = os.environ.get([m
+[32m+[m[32m    'TAPTRACK_PHOTO_CAPTURE_URL',[m
+[32m+[m[32m    'http://192.168.1.61/capture',[m
+[32m+[m[32m)[m
+ MAX_PHOTO_BYTES = 5 * 1024 * 1024[m
+ MOTOR_WORKFLOW_TRANSITIONS = {[m
+     'finish_open': 'OPEN',[m

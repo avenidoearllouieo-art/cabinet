@@ -11,9 +11,9 @@ import DeleteAccessLogModal from '../../components/accesslogs/DeleteAccessLogMod
 import { formatAccessLogDuration } from '../../components/accesslogs/accessLogFormatters.js'
 import SearchField from '../../components/SearchField.jsx'
 import { pluralize } from '../../utils/labels.js'
-import StatisticsStrip from '../../components/StatisticsStrip.jsx'
+import StatCard from '../../components/StatCard.jsx'
 import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
-import { Eye, Trash2, ShieldCheck, MoreHorizontal, Globe, KeyRound, Lock, LogOut, UserPlus, FileSpreadsheet } from 'lucide-react'
+import { Eye, Trash2, ShieldCheck, MoreHorizontal, Globe, KeyRound, Lock, LogOut, UserPlus, FileSpreadsheet, CheckCircle2, AlertCircle, CalendarDays, Users } from 'lucide-react'
 
 const formatDate = (value) => {
   if (!value) return 'No date recorded'
@@ -64,14 +64,11 @@ export default function AccessLogs() {
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
   const [stats, setStats] = useState(null)
-  const [statsError, setStatsError] = useState(false)
   const [loadedStatsKey, setLoadedStatsKey] = useState('')
-  const [statsRetry, setStatsRetry] = useState(0)
-  const statsRequestKey = `${dateRange}:${customStart}:${customEnd}:${statsRetry}`
+  const statsRequestKey = `${dateRange}:${customStart}:${customEnd}`
   const customRangeIncomplete = dateRange === 'custom' && (!customStart || !customEnd)
   const statsLoading = !customRangeIncomplete && loadedStatsKey !== statsRequestKey
   const visibleStats = customRangeIncomplete ? null : stats
-  const visibleStatsError = !customRangeIncomplete && statsError
   const actionMenuRef = useRef(null)
 
   useEffect(() => {
@@ -143,18 +140,16 @@ export default function AccessLogs() {
       .then((response) => {
         if (!active) return
         setStats(response.data)
-        setStatsError(false)
       })
       .catch(() => {
         if (!active) return
         setStats(null)
-        setStatsError(true)
       })
       .finally(() => {
         if (active) setLoadedStatsKey(statsRequestKey)
       })
     return () => { active = false }
-  }, [dateRange, customStart, customEnd, statsRetry, statsRequestKey, customRangeIncomplete])
+  }, [dateRange, customStart, customEnd, statsRequestKey, customRangeIncomplete])
 
   const handleLogDeleted = async (deletedLogId) => {
     setLogs((existingLogs) => existingLogs.filter((log) => log.id !== deletedLogId))
@@ -478,17 +473,12 @@ export default function AccessLogs() {
           </div>
         )}
       </div>
-      <StatisticsStrip
-        loading={statsLoading}
-        error={visibleStatsError ? 'Statistics unavailable' : ''}
-        onRetry={() => setStatsRetry((value) => value + 1)}
-        items={[
-          { key: 'successful', label: 'Successful Access', value: visibleStats?.successful_access },
-          { key: 'denied', label: 'Denied Access', value: visibleStats?.denied_access },
-          { key: 'sessions', label: 'Cabinet Sessions', value: visibleStats?.cabinet_sessions },
-          { key: 'users', label: 'Unique Users', value: visibleStats?.unique_users },
-        ]}
-      />
+      <section className="dashboard-stat-grid grid grid-cols-2 gap-2.5 max-[319px]:grid-cols-1 min-[1024px]:grid-cols-4 lg:gap-4" aria-label="Access log statistics">
+        <StatCard icon={<CheckCircle2 />} label="Successful Access" value={statsLoading ? '—' : visibleStats?.successful_access ?? 0} subtitle="In the selected date range" bgColor="bg-emerald-50" textColor="text-emerald-700" />
+        <StatCard icon={<AlertCircle />} label="Denied Access" value={statsLoading ? '—' : visibleStats?.denied_access ?? 0} subtitle="In the selected date range" bgColor="bg-rose-50" textColor="text-rose-700" />
+        <StatCard icon={<CalendarDays />} label="Cabinet Sessions" value={statsLoading ? '—' : visibleStats?.cabinet_sessions ?? 0} subtitle="In the selected date range" bgColor="bg-blue-50" textColor="text-blue-800" />
+        <StatCard icon={<Users />} label="Unique Users" value={statsLoading ? '—' : visibleStats?.unique_users ?? 0} subtitle="In the selected date range" bgColor="bg-amber-50" textColor="text-amber-700" />
+      </section>
 
       {error && (
         <div className="rounded-[12px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#DC2626]">
@@ -630,7 +620,7 @@ export default function AccessLogs() {
               key: 'photo_capture_status',
               label: 'Photo',
               className: 'w-[9%]',
-              render: (value, row) => <AccessLogPhotoPanel eventId={row.id} captureStatus={value} allowImage compact />,
+              render: (value, row) => <AccessLogPhotoPanel eventId={row.id} captureStatus={value} allowImage compact event={row} />,
             },
             { key: 'duration_seconds', label: 'Duration', className: 'w-[8%]', render: (_value, row) => getDurationValue(row) },
             {
@@ -667,10 +657,13 @@ export default function AccessLogs() {
             <ExpandedDetailsGrid
               items={[
                 { label: 'Event ID', value: row.id },
+                { label: 'User', value: row.student_name || row.username || row.user_name || 'Unregistered card' },
+                { label: 'Station', value: row.station || 'Station unavailable' },
                 { label: 'Access Method', value: row.access_method || 'Not recorded' },
+                { label: 'Access Type', value: getAccessTypeLabel(row) },
+                { label: 'Date and Time', value: formatDate(row.access_time) },
+                { label: 'Session Duration', value: getDurationValue(row) },
                 { label: 'Photo Status', value: row.photo_capture_status === 'success' ? 'Captured' : row.photo_capture_status === 'pending' ? 'Pending' : 'No photo available' },
-                { label: 'NFC UID', value: row.nfc_uid || 'Not registered', className: 'lg:col-span-2' },
-                { label: 'Failure Reason', value: resolveResult(row) === 'failed' ? (row.reason || 'Denied access') : 'Not applicable', className: 'lg:col-span-2' },
               ]}
             />
           )}

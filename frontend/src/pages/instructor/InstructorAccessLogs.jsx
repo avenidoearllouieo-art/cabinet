@@ -11,6 +11,7 @@ import ViewInstructorAccessLogModal from '../../components/accesslogs/ViewInstru
 import { accessLogResult, accessLogValue, formatAccessLogDate, formatAccessLogTime } from '../../components/accesslogs/accessLogFormatters.js'
 import SearchField from '../../components/SearchField.jsx'
 import { CheckCircle2, AlertCircle, LogIn, Users, Eye } from 'lucide-react'
+import CabinetStationStatus from '../../components/CabinetStationStatus.jsx'
 
 const getStatusBadge = (log) => {
   const result = accessLogResult(log)
@@ -38,6 +39,8 @@ export default function InstructorAccessLogs() {
   const [statusFilter, setStatusFilter] = useState('all')
   const [sectionFilter, setSectionFilter] = useState(scopedSectionId || 'all')
   const [cabinetFilter, setCabinetFilter] = useState('all')
+  const [stationFilter, setStationFilter] = useState('all')
+  const [accessTypeFilter, setAccessTypeFilter] = useState('all')
   const [selectedDate, setSelectedDate] = useState('')
   const [page, setPage] = useState(1)
   const [pageCount, setPageCount] = useState(1)
@@ -89,6 +92,8 @@ export default function InstructorAccessLogs() {
       if (statusFilter !== 'all') params.status = statusFilter
       if (activeSectionFilter !== 'all') params['user__section'] = activeSectionFilter
       if (cabinetFilter !== 'all') params.cabinet_name = cabinetFilter
+      if (stationFilter !== 'all') params.station = stationFilter
+      if (accessTypeFilter !== 'all') params.access_type = accessTypeFilter
       if (selectedDate) {
         params.access_time_after = selectedDate
         params.access_time_before = selectedDate
@@ -108,7 +113,7 @@ export default function InstructorAccessLogs() {
     } finally {
       setLoading(false)
     }
-  }, [activeSectionFilter, cabinetFilter, page, pageSize, query, selectedDate, statusFilter])
+  }, [activeSectionFilter, cabinetFilter, stationFilter, accessTypeFilter, page, pageSize, query, selectedDate, statusFilter])
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -134,6 +139,8 @@ export default function InstructorAccessLogs() {
     setStatusFilter('all')
     setSectionFilter(scopedSectionId || 'all')
     setCabinetFilter('all')
+    setStationFilter('all')
+    setAccessTypeFilter('all')
     setSelectedDate('')
     setPage(1)
   }
@@ -162,7 +169,8 @@ export default function InstructorAccessLogs() {
       className: 'min-w-[100px]',
       render: (value) => accessLogValue(value),
     },
-    { key: 'cabinet_name', label: 'Cabinet', className: 'min-w-[100px]', render: (value) => accessLogValue(value) },
+    { key: 'station', label: 'Station', className: 'min-w-[100px]', render: (value, row) => accessLogValue(value || row.station) },
+    { key: 'access_type', label: 'Access Type', className: 'min-w-[125px]', render: (value, row) => accessLogValue(value || row.access_type) },
     {
       key: 'access_result',
       label: 'Access Result',
@@ -173,13 +181,7 @@ export default function InstructorAccessLogs() {
       key: 'photo_capture_status',
       label: 'Photo',
       className: 'min-w-[70px]',
-      render: (value, row) => <AccessLogPhotoPanel eventId={row.id} captureStatus={value} allowImage compact />,
-    },
-    {
-      key: 'reason',
-      label: 'Reason',
-      className: 'min-w-[130px]',
-      render: (_value, row) => accessLogResult(row) === 'Success' ? 'Not applicable' : accessLogValue(row.reason),
+      render: (value, row) => <AccessLogPhotoPanel eventId={row.id} captureStatus={value} allowImage compact event={row} />,
     },
     {
       key: 'actions',
@@ -201,9 +203,11 @@ export default function InstructorAccessLogs() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Access History"
+        title="Access Logs"
         description="Monitor cabinet access activity for students in your assigned sections."
       />
+
+      <CabinetStationStatus detailLevel="instructor" />
 
       <div className="dashboard-stat-grid grid grid-cols-2 gap-2.5 max-[319px]:grid-cols-1 min-[1024px]:grid-cols-4 lg:gap-4">
         <StatCard icon={<LogIn />} label="Total Access Today" value={statsLoading ? '…' : statsError ? '—' : stats.total_accesses_today} subtitle="Cabinet attempts" bgColor="bg-amber-50" textColor="text-amber-700" />
@@ -223,11 +227,11 @@ export default function InstructorAccessLogs() {
       <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-6 shadow-sm">
         <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-[#111827]">Your Access History</h2>
+            <h2 className="text-lg font-semibold text-[#111827]">Student Access Records</h2>
             <p className="text-sm text-[#6B7280]">Filter and search the cabinet access activity from your assigned sections.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <span className="text-sm text-slate-500">Showing {logs.length} recent entries</span>
+            <span className="text-sm text-slate-500">{logs.length} records on this page · Page {page} of {pageCount}</span>
             <button type="button" onClick={clearFilters} className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-[#002B5B] transition hover:bg-slate-50">Reset Filters</button>
           </div>
         </div>
@@ -290,6 +294,26 @@ export default function InstructorAccessLogs() {
           </div>
 
           <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Station</label>
+            <select value={stationFilter} onChange={(event) => { setStationFilter(event.target.value); setPage(1) }} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-900">
+              <option value="all">All Stations</option>
+              <option value="Station 1">Station 1</option>
+              <option value="Station 2">Station 2</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Access Type</label>
+            <select value={accessTypeFilter} onChange={(event) => { setAccessTypeFilter(event.target.value); setPage(1) }} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-900">
+              <option value="all">All Access Types</option>
+              <option value="Cabinet Opened">Cabinet Opened</option>
+              <option value="Cabinet Closed">Cabinet Closed</option>
+              <option value="Cabinet Unlock">Cabinet Unlock</option>
+              <option value="Access Denied">Access Denied</option>
+            </select>
+          </div>
+
+          <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Date</label>
             <input
               type="date"
@@ -321,7 +345,7 @@ export default function InstructorAccessLogs() {
                 <div><dt className="text-slate-500">Reason</dt><dd className="mt-0.5 break-words font-medium text-slate-700">{accessLogResult(row) === 'Success' ? 'Not applicable' : accessLogValue(row.reason)}</dd></div>
               </dl>
               <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-2">
-                <AccessLogPhotoPanel eventId={row.id} captureStatus={row.photo_capture_status} allowImage compact />
+                <AccessLogPhotoPanel eventId={row.id} captureStatus={row.photo_capture_status} allowImage compact event={row} />
                 <button type="button" onClick={() => handleViewDetails(row)} className="instructor-table-action"><Eye size={14} />View details</button>
               </div>
             </div>

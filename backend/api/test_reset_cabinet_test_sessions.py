@@ -22,7 +22,7 @@ class ResetCabinetTestSessionsCommandTests(TestCase):
             email='cabinet-maintenance-student@example.com',
             password='test-password',
             role=User.RoleChoices.STUDENT,
-            student_id='CABINET-MAINTENANCE-001',
+            student_id='90000015',
         )
         self.session = CabinetSession.objects.create(
             station='Station 2',
@@ -84,8 +84,8 @@ class ResetCabinetTestSessionsCommandTests(TestCase):
         response = client.get('/api/cabinet-sessions/station-status/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            [(station['station'], station['status']) for station in response.json()['stations']],
-            [('Station 1', 'AVAILABLE'), ('Station 2', 'AVAILABLE')],
+            [(station['station'], station['status'], station['logical_status'], station['hardware_status']) for station in response.json()['stations']],
+            [('Station 1', 'STATUS_UNKNOWN', 'AVAILABLE', 'UNVERIFIED'), ('Station 2', 'STATUS_UNKNOWN', 'AVAILABLE', 'UNVERIFIED')],
         )
 
     def test_session_id_mismatch_is_rejected_without_changes(self):
@@ -143,7 +143,7 @@ class CabinetSessionMaintenanceAdminTests(TestCase):
             email='session-maintenance-student@example.com',
             password='test-password',
             role=User.RoleChoices.STUDENT,
-            student_id='SESSION-MAINTENANCE-001',
+            student_id='90000124',
         )
         self.session = CabinetSession.objects.create(
             station='Station 2',

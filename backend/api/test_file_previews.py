@@ -88,7 +88,7 @@ class StudentMultipartUploadAPITests(TestCase):
             email='multipart-instructor@example.test',
             password='Secret-123',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='MULTIPART-INSTRUCTOR',
+            instructor_id='90000079',
         )
         self.section = Section.objects.create(section_name='Multipart Section', instructor=self.instructor)
         self.student = User.objects.create_user(
@@ -96,7 +96,7 @@ class StudentMultipartUploadAPITests(TestCase):
             email='multipart-student@example.test',
             password='Secret-123',
             role=User.RoleChoices.STUDENT,
-            student_id='MULTIPART-STUDENT',
+            student_id='90000081',
             section=self.section,
         )
         self.other_student = User.objects.create_user(
@@ -104,7 +104,7 @@ class StudentMultipartUploadAPITests(TestCase):
             email='multipart-other-student@example.test',
             password='Secret-123',
             role=User.RoleChoices.STUDENT,
-            student_id='MULTIPART-OTHER-STUDENT',
+            student_id='90000080',
         )
         self.activity = Activity.objects.create(
             title='Multipart video activity',
@@ -382,7 +382,7 @@ class AcademicFilePreviewAPITests(TestCase):
             email='file-preview-instructor@example.com',
             password='TestInstructorPassword-123',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='FILE-PREVIEW-INSTRUCTOR',
+            instructor_id='90000040',
             nfc_uid='FILE-PREVIEW-INSTRUCTOR-UID',
         )
         self.other_instructor = User.objects.create_user(
@@ -390,7 +390,7 @@ class AcademicFilePreviewAPITests(TestCase):
             email='file-preview-other-instructor@example.com',
             password='TestInstructorPassword-123',
             role=User.RoleChoices.INSTRUCTOR,
-            instructor_id='FILE-PREVIEW-OTHER-INSTRUCTOR',
+            instructor_id='90000041',
             nfc_uid='FILE-PREVIEW-OTHER-UID',
         )
         self.section = Section.objects.create(section_name='File Preview Section', instructor=self.instructor)
@@ -400,7 +400,7 @@ class AcademicFilePreviewAPITests(TestCase):
             email='file-preview-student@example.com',
             password='TestStudentPassword-123',
             role=User.RoleChoices.STUDENT,
-            student_id='FILE-PREVIEW-STUDENT',
+            student_id='90000043',
             section=self.section,
             nfc_uid='FILE-PREVIEW-STUDENT-UID',
         )
@@ -409,7 +409,7 @@ class AcademicFilePreviewAPITests(TestCase):
             email='file-preview-other-student@example.com',
             password='TestStudentPassword-123',
             role=User.RoleChoices.STUDENT,
-            student_id='FILE-PREVIEW-OTHER-STUDENT',
+            student_id='90000042',
             section=self.other_section,
             nfc_uid='FILE-PREVIEW-OTHER-STUDENT-UID',
         )

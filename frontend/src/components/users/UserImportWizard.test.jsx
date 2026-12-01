@@ -19,8 +19,8 @@ describe('UserImportWizard', () => {
       invalid_rows: 0,
       duplicate_rows: 1,
       rows: [
-        { row_number: 2, file: 'students.csv', source_row_number: 2, full_name: 'Avery Example', identifier: 'STU-1', sections: ['Section A'], validation_status: 'Valid', error_message: '' },
-        { row_number: 3, file: 'late-addition.csv', source_row_number: 2, full_name: 'Casey Example', identifier: 'STU-1', sections: ['Section A'], validation_status: 'Duplicate', error_message: 'Duplicate student ID.' },
+        { row_number: 2, file: 'students.csv', source_row_number: 2, full_name: 'Avery Example', identifier: '000001', sections: ['Section A'], validation_status: 'Valid', error_message: '' },
+        { row_number: 3, file: 'late-addition.csv', source_row_number: 2, full_name: 'Casey Example', identifier: '000001', sections: ['Section A'], validation_status: 'Duplicate', error_message: 'Duplicate student ID.' },
       ],
     }
     api.post.mockImplementation((path) => {

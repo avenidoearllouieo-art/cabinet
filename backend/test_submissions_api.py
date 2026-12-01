@@ -23,7 +23,7 @@ def test_submissions_api():
     client = Client()
     
     # Get a test student
-    student = User.objects.filter(role='student', student_id='louie').first()
+    student = User.objects.filter(role='student').order_by('pk').first()
     if not student:
         print("❌ No test student found. Create one first.")
         return

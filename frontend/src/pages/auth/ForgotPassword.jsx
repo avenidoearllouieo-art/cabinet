@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, LockKeyhole, Mail, ShieldCheck, UserRound } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import api from '../../services/api.js'
+import { isNumericInstitutionalId } from '../../utils/institutionalIds.js'
 import TapTrackLogo from '../../components/TapTrackLogo.jsx'
 import { FormField, InlineFeedback, PasswordField } from '../../components/forms/FormPrimitives.jsx'
 import { getPasswordValidationMessage } from '../../utils/passwordValidation.js'
@@ -68,6 +69,7 @@ export default function ForgotPassword() {
   const navigate = useNavigate()
   const [step, setStep] = useState(0)
   const [studentId, setStudentId] = useState('')
+  const [studentIdError, setStudentIdError] = useState('')
   const [email, setEmail] = useState('')
   const [requestId, setRequestId] = useState('')
   const [requestExpiresAt, setRequestExpiresAt] = useState('')
@@ -168,6 +170,10 @@ export default function ForgotPassword() {
 
     const trimmedStudentId = studentId.trim()
     const trimmedEmail = email.trim()
+    if (trimmedStudentId && !isNumericInstitutionalId(studentId)) {
+      setStudentIdError('Student ID must contain numbers only.')
+      return
+    }
     if (!trimmedStudentId || !trimmedEmail) {
       setError('Enter both your Student ID and email address.')
       return
@@ -194,7 +200,12 @@ export default function ForgotPassword() {
       setSuccess('Your request was submitted. Waiting for the cabinet to verify your registered NFC card.')
       setStep(1)
     } catch (requestError) {
-      setError(getApiError(requestError, 'We could not start the password reset. Please try again.'))
+      const studentIdError = requestError.response?.data?.student_id
+      if (Array.isArray(studentIdError) && typeof studentIdError[0] === 'string') {
+        setStudentIdError(studentIdError[0])
+      } else {
+        setError(getApiError(requestError, 'We could not start the password reset. Please try again.'))
+      }
     } finally {
       setIsSubmitting(false)
     }
@@ -292,11 +303,11 @@ export default function ForgotPassword() {
     return (
       <ResetShell currentStep={0} title="Forgot password?" description="Start with the Student ID and email connected to your TapTrack account.">
         <form className="space-y-5" onSubmit={handleRequest} noValidate>
-          <FormField label="Student ID" required>
-            {({ id, describedBy }) => (
+          <FormField label="Student ID" required error={studentIdError}>
+            {({ id, describedBy, invalid }) => (
               <div className="login-field flex min-h-12 items-center gap-3 rounded-xl border border-[#dbe3ed] bg-white px-4 py-2.5 transition duration-200 ease-out focus-within:border-[#F3CA4D] focus-within:shadow-[0_0_0_3px_rgba(255,193,7,0.12)]">
                 <UserRound size={18} className="shrink-0 text-[#8291a5]" aria-hidden="true" />
-                <input id={id} type="text" value={studentId} onChange={(event) => setStudentId(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm text-[#14243a] outline-none placeholder:text-[#9aa8b8]" placeholder="Enter your Student ID" autoComplete="username" aria-describedby={describedBy} required />
+                <input id={id} type="text" inputMode="numeric" pattern="[0-9]*" value={studentId} onChange={(event) => { const { value } = event.target; setStudentId(value); setStudentIdError(value && !isNumericInstitutionalId(value) ? 'Student ID must contain numbers only.' : '') }} className={`min-w-0 flex-1 bg-transparent text-sm text-[#14243a] outline-none placeholder:text-[#9aa8b8] ${invalid ? 'text-red-700' : ''}`} placeholder="Enter your Student ID" autoComplete="username" aria-describedby={describedBy} aria-invalid={invalid} required />
               </div>
             )}
           </FormField>
@@ -310,7 +321,7 @@ export default function ForgotPassword() {
           </FormField>
           <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-5 text-[#31577f]">Entering these details only starts a request. Your identity must still be verified by tapping your registered NFC card at the cabinet.</p>
           <InlineFeedback>{error}</InlineFeedback>
-          <button type="submit" disabled={isSubmitting} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC107] px-5 py-3 text-sm font-bold text-[#002B5B] shadow-[0_8px_20px_rgba(255,193,7,0.28)] transition hover:bg-[#E0A800] focus:outline-none focus:ring-2 focus:ring-[#002B5B]/20 disabled:cursor-not-allowed disabled:opacity-70">
+          <button type="submit" disabled={isSubmitting || !/^[0-9]+$/.test(studentId)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC107] px-5 py-3 text-sm font-bold text-[#002B5B] shadow-[0_8px_20px_rgba(255,193,7,0.28)] transition hover:bg-[#E0A800] focus:outline-none focus:ring-2 focus:ring-[#002B5B]/20 disabled:cursor-not-allowed disabled:opacity-70">
             {isSubmitting ? 'Starting request...' : 'Continue'} <ArrowRight size={16} />
           </button>
           <div className="text-center"><Link to="/" className="text-sm font-semibold text-[#002B5B] hover:text-[#1E4D8C]">Return to Login</Link></div>

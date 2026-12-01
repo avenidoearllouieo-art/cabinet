@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
 import api from '../../services/api'
+import { isNumericInstitutionalId } from '../../utils/institutionalIds.js'
 import { getRegistrationSubmissionError, getRegistrationValidationError } from './registrationErrors'
 
 const MISSING_TOKEN_MESSAGE = 'Please tap your ID card at the TapTrack Cabinet first.'
@@ -17,6 +18,7 @@ export default function NfcRegistration() {
   const [secondsRemaining, setSecondsRemaining] = useState(null)
   const [serverClockOffset, setServerClockOffset] = useState(0)
   const [form, setForm] = useState({ id_number: '', email: '', username: '', password: '', confirm_password: '' })
+  const [idServerError, setIdServerError] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [result, setResult] = useState(null)
@@ -71,7 +73,11 @@ export default function NfcRegistration() {
   function updateField(event) {
     const { name, value } = event.target
     setForm((current) => ({ ...current, [name]: value }))
+    if (name === 'id_number') setIdServerError('')
   }
+
+  const idIsValid = isNumericInstitutionalId(form.id_number)
+  const idError = idServerError || (form.id_number && !idIsValid ? 'User ID must contain numbers only.' : '')
 
   async function submitRegistration(event) {
     event.preventDefault()
@@ -105,6 +111,10 @@ export default function NfcRegistration() {
       setResult(response.data)
       setState({ status: 'completed', error: '' })
     } catch (error) {
+      const idErrorFromServer = error.response?.data?.id_number
+      if (Array.isArray(idErrorFromServer) && typeof idErrorFromServer[0] === 'string') {
+        setIdServerError(idErrorFromServer[0])
+      }
       setState((current) => ({ ...current, error: getRegistrationSubmissionError(error) }))
     } finally {
       setBusy(false)
@@ -155,7 +165,8 @@ export default function NfcRegistration() {
                   <h2 id="identity-title" className="text-lg font-bold text-[#082B53]">Identity Information</h2>
                   <label className="grid gap-2 text-base font-semibold">
                     ID Number
-                    <input name="id_number" className={fieldClass} value={form.id_number} onChange={updateField} placeholder="Enter your authorized ID number" autoComplete="off" required />
+                    <input name="id_number" type="text" inputMode="numeric" pattern="[0-9]*" className={`${fieldClass} ${idError ? 'border-red-500' : ''}`} value={form.id_number} onChange={updateField} placeholder="Enter your authorized ID number" autoComplete="off" aria-invalid={Boolean(idError)} required />
+                    {idError && <span className="text-sm font-semibold text-red-700">{idError}</span>}
                   </label>
                   <label className="grid gap-2 text-base font-semibold">
                     Email Address
@@ -190,7 +201,7 @@ export default function NfcRegistration() {
                   <p className="text-sm leading-6 text-slate-600">Use at least 8 characters. Avoid common passwords and personal information.</p>
                 </section>
                 <p className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Only complete registration for an account and ID card assigned to you.</p>
-                <button className="min-h-14 w-full rounded-md bg-[#082B53] px-5 py-3 text-lg font-bold text-white disabled:opacity-50" type="submit" disabled={busy || secondsRemaining === 0}>
+                <button className="min-h-14 w-full rounded-md bg-[#082B53] px-5 py-3 text-lg font-bold text-white disabled:opacity-50" type="submit" disabled={busy || secondsRemaining === 0 || !idIsValid || !form.id_number}>
                   {busy ? 'Registering...' : 'Complete Registration'}
                 </button>
               </form>

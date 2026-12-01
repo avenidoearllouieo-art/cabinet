@@ -56,7 +56,7 @@ class CabinetIdentityTests(TestCase):
             email='completed-opening@example.com',
             password='secret',
             role=User.RoleChoices.STUDENT,
-            student_id='COMPLETED-OPEN',
+            student_id='90000018',
             first_name='Mika',
             last_name='Reyes',
             section=Section.objects.create(section_name='Section C'),
@@ -66,7 +66,7 @@ class CabinetIdentityTests(TestCase):
             email='completed-closing@example.com',
             password='secret',
             role=User.RoleChoices.STUDENT,
-            student_id='COMPLETED-CLOSE',
+            student_id='90000017',
             first_name='Ana',
             last_name='Lopez',
             section=opening_user.section,
@@ -117,7 +117,9 @@ class CabinetIdentityMigrationTests(TransactionTestCase):
         executor.migrate([self.before])
         apps = executor.loader.project_state([self.before]).apps
         sessions = apps.get_model('api', 'CabinetSession')
-        user = apps.get_model('api', 'User').objects.create(username='legacy-participant', role='student')
+        user = apps.get_model('api', 'User').objects.create(
+            username='legacy-participant', role='student', student_id='90000057',
+        )
         self.user_id = user.pk
         self.closed_at = timezone.now()
         self.first = sessions.objects.create(station='Station 1', status='closed', notes='Keep history', closed_at=self.closed_at)

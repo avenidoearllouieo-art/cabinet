@@ -100,7 +100,7 @@ describe('Users directory', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /Last name/ }), { target: { value: 'Record 9' } })
     fireEvent.change(screen.getByRole('textbox', { name: /Email address/ }), { target: { value: savedUser.email } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    fireEvent.change(await screen.findByRole('textbox', { name: /Student ID/ }), { target: { value: 'STU-009' } })
+    fireEvent.change(await screen.findByRole('textbox', { name: /Student ID/ }), { target: { value: '000009' } })
     await screen.findByRole('option', { name: 'Section A' })
     fireEvent.change(screen.getByRole('combobox', { name: /Section/ }), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -112,7 +112,7 @@ describe('Users directory', () => {
     expect(await screen.findByText('User created successfully.')).toBeTruthy()
     expect(await screen.findByText('Student Record 9')).toBeTruthy()
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/users/', expect.objectContaining({ student_id: 'STU-009' }))
+    expect(api.post).toHaveBeenCalledWith('/users/', expect.objectContaining({ student_id: '000009' }))
     expect(userListReads).toBeGreaterThan(1)
   })
 
@@ -143,7 +143,7 @@ describe('Users directory', () => {
     const users = [
       {
         ...directoryUser(42, 'student'),
-        student_id: 'STU-42',
+        student_id: '000042',
         section_name: 'Section Blue',
         nfc_registered: true,
         nfc_uid: 'PRIVATE-STUDENT-UID',
@@ -151,7 +151,7 @@ describe('Users directory', () => {
       },
       {
         ...directoryUser(43, 'instructor'),
-        instructor_id: 'INS-43',
+        instructor_id: '000043',
         assigned_sections: [{ section_id: 7, section_name: 'Section Green' }],
         registration_status: 'pending_registration',
       },
@@ -165,9 +165,9 @@ describe('Users directory', () => {
 
     await screen.findByText('Student Record 42')
     const expectedDetails = [
-      ['Student ID / User ID', 'STU-42', 'Section Blue', 'Registered', 'Registered'],
-      ['Instructor ID / User ID', 'INS-43', 'Section Green', 'Not registered', 'Pending Registration'],
-      ['User ID', '44', 'Not assigned', 'Not registered', 'Inactive'],
+      ['Student ID', '000042', 'Section Blue', 'Registered', 'Registered'],
+      ['Instructor ID', '000043', 'Section Green', 'Not registered', 'Pending Registration'],
+      ['User ID', '44', 'Not assigned', 'Not applicable', 'Inactive'],
     ]
 
     for (const [index, [identifierLabel, identifier, section, nfcStatus, registrationStatus]] of expectedDetails.entries()) {
@@ -178,11 +178,10 @@ describe('Users directory', () => {
       expect(within(expandedRow).getByText('Full name')).toBeTruthy()
       expect(within(expandedRow).getByText(identifierLabel)).toBeTruthy()
       expect(within(expandedRow).getByText(identifier)).toBeTruthy()
-      expect(within(expandedRow).getByText(section)).toBeTruthy()
-      expect(within(expandedRow).getByText('NFC registration').nextElementSibling.textContent).toBe(nfcStatus)
-      expect(within(expandedRow).getByText('Registration status').nextElementSibling.textContent).toBe(registrationStatus)
-      if (registrationStatus === 'Pending Registration') expect(within(expandedRow).getByText('Pending Registration')).toBeTruthy()
-      expect(within(expandedRow).getByText('Date joined')).toBeTruthy()
+      if (identifierLabel !== 'User ID') expect(within(expandedRow).getByText(section)).toBeTruthy()
+      expect(within(expandedRow).getByText('NFC registration status').nextElementSibling.textContent).toBe(nfcStatus)
+      if (identifierLabel === 'Student ID') expect(within(expandedRow).getByText('Registration status')).toBeTruthy()
+      if (identifierLabel === 'Student ID' && registrationStatus === 'Pending Registration') expect(within(expandedRow).getByText('Pending Registration')).toBeTruthy()
       expect(within(expandedRow).queryByText('PRIVATE-STUDENT-UID')).toBeNull()
 
       fireEvent.click(screen.getByRole('button', { name: `Collapse row ${index + 1}` }))
@@ -194,7 +193,7 @@ describe('Users directory', () => {
   it('expands only the selected mobile user card at common phone widths', async () => {
     const user = directoryUser(42, 'student')
     const originalWidth = window.innerWidth
-    api.get.mockResolvedValue({ data: { count: 1, next: null, results: [{ ...user, student_id: 'STU-42', section_name: 'Section Blue', nfc_registered: true, nfc_uid: 'PRIVATE-STUDENT-UID' }] } })
+    api.get.mockResolvedValue({ data: { count: 1, next: null, results: [{ ...user, student_id: '000042', section_name: 'Section Blue', nfc_registered: true, nfc_uid: 'PRIVATE-STUDENT-UID' }] } })
     localStorage.setItem('user', JSON.stringify({ id: 1, role: 'admin', username: 'admin.1' }))
 
     for (const width of [375, 360, 390, 430]) {
@@ -206,15 +205,13 @@ describe('Users directory', () => {
       fireEvent.click(expand)
       expect(expand.getAttribute('aria-expanded')).toBe('true')
       expect(within(article).getByText('Full name')).toBeTruthy()
-      expect(within(article).getAllByText('STU-42')).toHaveLength(2)
+      expect(within(article).getAllByText('000042')).toHaveLength(2)
       expect(within(article).getByText('Section Blue')).toBeTruthy()
       expect(within(article).getByText('Email address')).toBeTruthy()
-      expect(within(article).getByText('Account role')).toBeTruthy()
       expect(within(article).getByText('Account status')).toBeTruthy()
-      expect(within(article).getByText('NFC registration').nextElementSibling.textContent).toBe('Registered')
+      expect(within(article).getByText('NFC registration status').nextElementSibling.textContent).toBe('Registered')
       expect(within(article).getByText('Registration status').nextElementSibling.textContent).toBe('Registered')
       expect(within(article).queryByText('PRIVATE-STUDENT-UID')).toBeNull()
-      expect(within(article).getByText('Date joined')).toBeTruthy()
       expect(within(article).getByRole('button', { name: 'View Profile' })).toBeTruthy()
       expect(within(article).getByRole('button', { name: 'Less details' })).toBeTruthy()
 

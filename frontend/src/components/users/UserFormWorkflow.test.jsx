@@ -28,7 +28,7 @@ describe('UserFormWorkflow', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /Email address/ }), { target: { value: 'jordan.new@example.edu' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
-    fireEvent.change(await screen.findByRole('textbox', { name: /Student ID/ }), { target: { value: 'STU-009' } })
+    fireEvent.change(await screen.findByRole('textbox', { name: /Student ID/ }), { target: { value: '000009' } })
     await waitFor(() => expect(screen.getByRole('option', { name: 'Section A' })).toBeTruthy())
     fireEvent.change(screen.getByRole('combobox', { name: /Section/ }), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -36,7 +36,6 @@ describe('UserFormWorkflow', () => {
     expect(await screen.findByRole('heading', { name: 'NFC Access & Registration' })).toBeTruthy()
     expect(screen.queryByLabelText('Username')).toBeNull()
     expect(screen.queryByLabelText('Password')).toBeNull()
-    fireEvent.change(screen.getByRole('textbox', { name: /NFC UID/ }), { target: { value: 'CARD-NEW-001' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
     expect(await screen.findByRole('heading', { name: 'Review and create' })).toBeTruthy()
@@ -53,12 +52,11 @@ describe('UserFormWorkflow', () => {
       first_name: 'Jordan',
       last_name: 'New',
       role: 'student',
-      student_id: 'STU-009',
+      student_id: '000009',
       section: '1',
       administrator_id: null,
       assigned_sections: [],
       instructor_id: null,
-      nfc_uid: 'CARD-NEW-001',
       is_active: true,
     })
   })
@@ -156,7 +154,7 @@ describe('UserFormWorkflow', () => {
 
   it('cancel and close discard an edit draft, and reopening loads the latest saved data', async () => {
     const onClose = vi.fn()
-    let savedUser = { id: 4, username: 'student.saved', first_name: 'Saved', last_name: 'Student', email: 'saved@example.edu', role: 'student', student_id: 'STU-004', section: { id: 1 }, is_active: true }
+    let savedUser = { id: 4, username: 'student.saved', first_name: 'Saved', last_name: 'Student', email: 'saved@example.edu', role: 'student', student_id: '000004', section: { id: 1 }, is_active: true }
     api.get.mockImplementation((url) => Promise.resolve({
       data: url === '/sections/' ? [{ id: 1, section_name: 'Section A' }] : { ...savedUser },
     }))
@@ -191,7 +189,7 @@ describe('UserFormWorkflow', () => {
     api.get.mockImplementation((url) => Promise.resolve({
       data: url === '/sections/'
         ? [{ id: 1, section_name: 'Section A' }]
-        : { id: 3, username: 'student.old', first_name: 'Jordan', last_name: 'Santos', email: 'old@example.edu', role: 'student', student_id: 'STU-003', section: { id: 1 }, is_active: true },
+        : { id: 3, username: 'student.old', first_name: 'Jordan', last_name: 'Santos', email: 'old@example.edu', role: 'student', student_id: '000003', section: { id: 1 }, is_active: true },
     }))
     api.patch.mockRejectedValue({ response: { status: 400, data: { email: ['Email address is already in use.'] } } })
     render(<UserFormWorkflow isOpen userId={3} user={{ id: 3 }} mode="edit" onClose={() => {}} onSaved={() => {}} />)
@@ -217,7 +215,7 @@ describe('UserFormWorkflow', () => {
     api.get.mockImplementation((url) => Promise.resolve({
       data: url === '/sections/'
         ? [{ id: 1, section_name: 'Section A' }]
-        : { id: 2, username: 'student.old', first_name: 'Jordan', last_name: 'Santos', email: 'old@example.edu', role: 'student', student_id: 'STU-002', section: { id: 1 }, is_active: true, nfc_uid: null },
+        : { id: 2, username: 'student.old', first_name: 'Jordan', last_name: 'Santos', email: 'old@example.edu', role: 'student', student_id: '000002', section: { id: 1 }, is_active: true, nfc_uid: null },
     }))
     api.patch.mockResolvedValue({ data: { id: 2, username: 'student.old', email: 'new@example.edu' } })
 
@@ -227,7 +225,7 @@ describe('UserFormWorkflow', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /Email address/ }), { target: { value: 'new@example.edu' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(api.patch).not.toHaveBeenCalled()
-    await screen.findByDisplayValue('STU-002')
+    await screen.findByDisplayValue('000002')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByRole('heading', { name: 'NFC Access & Registration' })).toBeTruthy()
     expect(screen.queryByText('student.old')).toBeNull()
@@ -262,13 +260,76 @@ async function fillStudentToReview() {
   fireEvent.change(screen.getByRole('textbox', { name: /Email address/ }), { target: { value: 'jordan.new@example.edu' } })
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   expect(api.post).not.toHaveBeenCalled()
-  fireEvent.change(await screen.findByRole('textbox', { name: /Student ID/ }), { target: { value: 'STU-009' } })
+  fireEvent.change(await screen.findByRole('textbox', { name: /Student ID/ }), { target: { value: '000009' } })
   await waitFor(() => expect(screen.getByRole('option', { name: 'Section A' })).toBeTruthy())
   fireEvent.change(screen.getByRole('combobox', { name: /Section/ }), { target: { value: '1' } })
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   expect(api.post).not.toHaveBeenCalled()
   await screen.findByRole('heading', { name: 'NFC Access & Registration' })
-  fireEvent.change(screen.getByRole('textbox', { name: /NFC UID/ }), { target: { value: 'CARD-NEW-001' } })
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   expect(api.post).not.toHaveBeenCalled()
 }
+
+describe('numeric identifier and NFC invariants', () => {
+  afterEach(() => {
+    cleanup()
+    vi.resetAllMocks()
+  })
+
+it('blocks non-ASCII numeric formats and preserves leading zeros in valid IDs', async () => {
+  api.get.mockResolvedValue({ data: [{ id: 1, section_name: 'Section A' }] })
+  render(<UserFormWorkflow isOpen initialRole="student" onClose={() => {}} onSaved={() => {}} />)
+
+  fireEvent.change(screen.getByRole('textbox', { name: /First name/ }), { target: { value: 'Jordan' } })
+  fireEvent.change(screen.getByRole('textbox', { name: /Last name/ }), { target: { value: 'New' } })
+  fireEvent.change(screen.getByRole('textbox', { name: /Email address/ }), { target: { value: 'jordan.new@example.edu' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  const studentId = await screen.findByRole('textbox', { name: /Student ID/ })
+
+  for (const invalidId of ['ST123456', '123ABC', '123-456', '12.34', '-12345', '1e10', '12 34', ' 123456', '123456 ', '１２３']) {
+    fireEvent.change(studentId, { target: { value: invalidId } })
+    expect(await screen.findByText('Student ID must contain numbers only.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Continue' }).disabled).toBe(true)
+    expect(screen.queryByRole('heading', { name: 'NFC Access & Registration' })).toBeNull()
+  }
+
+  fireEvent.change(studentId, { target: { value: '00123456' } })
+  expect(screen.queryByText('Student ID must contain numbers only.')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Continue' }).disabled).toBe(false)
+})
+
+it('shows registered NFC credentials read-only and excludes them from profile updates', async () => {
+  api.get.mockImplementation((url) => Promise.resolve({
+    data: url === '/sections/' ? [{ id: 1, section_name: 'Section A' }] : {
+      id: 6, username: 'student.readonly', first_name: 'Rae', last_name: 'Santos', email: 'rae@example.edu',
+      role: 'student', student_id: '00123456', section: { id: 1 }, is_active: true,
+      nfc_registered: true, nfc_uid: '04A1B2C3',
+    },
+  }))
+  api.patch.mockResolvedValue({ data: { id: 6, email: 'updated@example.edu' } })
+  render(<UserFormWorkflow isOpen userId={6} user={{ id: 6 }} mode="edit" onClose={() => {}} onSaved={() => {}} />)
+
+  fireEvent.change(await screen.findByRole('textbox', { name: /Email address/ }), { target: { value: 'updated@example.edu' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  expect(await screen.findByRole('heading', { name: 'NFC Access & Registration' })).toBeTruthy()
+  expect(screen.getByText('Read-only')).toBeTruthy()
+  expect(screen.getByText('NFC Card Registered')).toBeTruthy()
+  expect(screen.getByText('04A1B2C3')).toBeTruthy()
+  expect(screen.queryByLabelText(/NFC UID/i)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/users/6/', { email: 'updated@example.edu' }))
+  expect(api.patch.mock.calls[0][1]).not.toHaveProperty('nfc_uid')
+})
+
+it('shows pending physical enrollment without an empty NFC input on Add User', async () => {
+  api.get.mockResolvedValue({ data: [{ id: 1, section_name: 'Section A' }] })
+  render(<UserFormWorkflow isOpen initialRole="student" onClose={() => {}} onSaved={() => {}} />)
+  await fillStudentToReview()
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  expect(await screen.findByText('Pending Physical Enrollment')).toBeTruthy()
+  expect(screen.getByText('NFC credentials can only be assigned through authorized physical enrollment at the cabinet.')).toBeTruthy()
+  expect(screen.queryByLabelText(/NFC UID/i)).toBeNull()
+})
+})

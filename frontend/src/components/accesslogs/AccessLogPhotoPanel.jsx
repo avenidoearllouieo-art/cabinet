@@ -104,9 +104,8 @@ function isExpectedImageEndpoint(endpoint, eventId) {
   }
 }
 
-function PhotoViewer({ imageUrl, onClose }) {
+function PhotoViewer({ imageUrl, onClose, event }) {
   const [zoom, setZoom] = useState(1)
-  const [fullSize, setFullSize] = useState(false)
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -117,9 +116,18 @@ function PhotoViewer({ imageUrl, onClose }) {
   }, [onClose])
 
   const changeZoom = (delta) => setZoom((current) => Math.min(3, Math.max(0.5, Number((current + delta).toFixed(2)))))
-  const fitToScreen = () => {
-    setFullSize(false)
+  const fitToScreen = () => setZoom(1)
+  const toggleFullscreen = async () => {
     setZoom(1)
+    try {
+      if (!document.fullscreenElement) {
+        await document.querySelector('[data-access-photo-viewer="true"]')?.requestFullscreen?.()
+      } else {
+        await document.exitFullscreen()
+      }
+    } catch {
+      // Fullscreen can be blocked by browser policy; the viewer remains usable.
+    }
   }
 
   return (
@@ -129,14 +137,18 @@ function PhotoViewer({ imageUrl, onClose }) {
       onClick={onClose}
     >
       <section
-        className="flex h-[94vh] w-[96vw] max-w-6xl flex-col overflow-hidden rounded-lg bg-[#111827] text-white shadow-2xl"
+        data-access-photo-viewer="true"
+        className="flex h-[min(94vh,760px)] w-[min(96vw,1100px)] max-w-[1100px] flex-col overflow-hidden rounded-lg bg-[#111827] text-white shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-label="Access event photo viewer"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/15 px-3 py-3 sm:px-5">
-          <h2 className="text-sm font-semibold">Access event photo</h2>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold">Access Event Photo</h2>
+            {(event?.student_name || event?.username) && <p className="mt-0.5 max-w-[42ch] truncate text-xs text-white/75">{event.student_name || event.username}{event.station ? ` · ${event.station}` : ''}{event.access_type ? ` · ${event.access_type}` : ''}</p>}
+          </div>
           <div className="flex items-center gap-2">
             <button type="button" title="Zoom out" aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => changeZoom(-0.25)} className="flex h-10 w-10 items-center justify-center rounded border border-white/25 hover:bg-white/10 disabled:opacity-40">
               <ZoomOut size={18} />
@@ -146,7 +158,7 @@ function PhotoViewer({ imageUrl, onClose }) {
               <ZoomIn size={18} />
             </button>
             <button type="button" title="Fit to screen" aria-label="Fit to screen" onClick={fitToScreen} className="min-h-10 rounded border border-white/25 px-3 text-xs font-medium hover:bg-white/10">Fit</button>
-            <button type="button" title="View at full size" aria-label="View at full size" aria-pressed={fullSize} onClick={() => { setFullSize(true); setZoom(1) }} className="flex h-10 w-10 items-center justify-center rounded border border-white/25 hover:bg-white/10">
+            <button type="button" title="Fullscreen" aria-label="Fullscreen / View at full size" onClick={toggleFullscreen} className="flex h-10 w-10 items-center justify-center rounded border border-white/25 hover:bg-white/10">
               <Maximize2 size={17} />
             </button>
             <button type="button" title="Close photo viewer" aria-label="Close photo viewer" onClick={onClose} className="flex h-10 w-10 items-center justify-center rounded border border-white/25 hover:bg-white/10">
@@ -154,12 +166,12 @@ function PhotoViewer({ imageUrl, onClose }) {
             </button>
           </div>
         </header>
-        <div className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
+        <div className="grid min-h-0 flex-1 place-items-center overflow-auto bg-[#17191d] p-3 sm:p-5">
           <img
             src={imageUrl}
             alt="Full-size captured access event"
-            className={`mx-auto block origin-center ${fullSize ? '' : 'max-h-[calc(94vh-6rem)] max-w-full object-contain'}`}
-            style={{ transform: `scale(${zoom})` }}
+            className="block origin-center object-contain"
+            style={{ maxHeight: 'calc(100% - 1rem)', maxWidth: '100%', transform: `scale(${zoom})` }}
           />
         </div>
       </section>
@@ -176,7 +188,7 @@ function StatusOnly({ captureStatus }) {
   return <span className="text-xs text-slate-500">{label}</span>
 }
 
-function AuthorizedPhotoDetails({ eventId, compact }) {
+function AuthorizedPhotoDetails({ eventId, compact, event }) {
   const [photo, setPhoto] = useState({ state: 'loading', label: 'Loading photo…', imageUrl: null, capturedAt: null })
   const [viewerOpen, setViewerOpen] = useState(false)
   const [retryVersion, setRetryVersion] = useState(0)
@@ -317,7 +329,7 @@ function AuthorizedPhotoDetails({ eventId, compact }) {
       <button type="button" title="Open access event photo" aria-label={`Open photo for access event ${eventId}`} onClick={() => setViewerOpen(true)} className="inline-flex rounded border border-slate-200 p-0.5 focus:outline-none focus:ring-2 focus:ring-blue-600">
         <img src={photo.imageUrl} alt={`Access event ${eventId} photo thumbnail`} className="h-10 w-14 rounded-sm object-cover" onError={markImageUnavailable} />
       </button>
-      {viewerOpen && <PhotoViewer imageUrl={photo.imageUrl} onClose={() => setViewerOpen(false)} />}
+      {viewerOpen && <PhotoViewer imageUrl={photo.imageUrl} event={event} onClose={() => setViewerOpen(false)} />}
     </>
   }
 
@@ -339,12 +351,12 @@ function AuthorizedPhotoDetails({ eventId, compact }) {
           <span>View photo</span>
         </button>}
       </div>
-      {viewerOpen && photo.imageUrl && <PhotoViewer imageUrl={photo.imageUrl} onClose={() => setViewerOpen(false)} />}
+      {viewerOpen && photo.imageUrl && <PhotoViewer imageUrl={photo.imageUrl} event={event} onClose={() => setViewerOpen(false)} />}
     </section>
   )
 }
 
-export default function AccessLogPhotoPanel({ eventId, captureStatus, allowImage = false, compact = false }) {
+export default function AccessLogPhotoPanel({ eventId, captureStatus, allowImage = false, compact = false, event }) {
   if (!allowImage || !eventId) return <StatusOnly captureStatus={captureStatus} />
-  return <AuthorizedPhotoDetails key={eventId} eventId={eventId} compact={compact} />
+  return <AuthorizedPhotoDetails key={eventId} eventId={eventId} compact={compact} event={event} />
 }

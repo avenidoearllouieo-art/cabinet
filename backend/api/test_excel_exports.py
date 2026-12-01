@@ -29,7 +29,7 @@ class AdminExcelExportTests(TestCase):
             email='excel-export-student@example.com',
             password='TestStudentPassword-123',
             role=User.RoleChoices.STUDENT,
-            student_id='EXPORT-STUDENT-1',
+            student_id='90000038',
             first_name='=HYPERLINK("https://example.invalid")',
             last_name='Example',
             section=self.section,
@@ -40,7 +40,7 @@ class AdminExcelExportTests(TestCase):
             email='excel-export-other@example.com',
             password='TestStudentPassword-123',
             role=User.RoleChoices.STUDENT,
-            student_id='EXPORT-STUDENT-2',
+            student_id='90000039',
             first_name='Other',
         )
         self.client.force_authenticate(user=self.admin)

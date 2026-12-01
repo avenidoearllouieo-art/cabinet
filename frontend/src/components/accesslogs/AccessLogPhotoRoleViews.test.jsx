@@ -22,7 +22,7 @@ function makeLog(id) {
     user: 14,
     username: 'photo-student',
     role: 'student',
-    student_id: 'STU-014',
+    student_id: '000014',
     student_name: 'Jordan Student',
     section_name: 'Section A',
     cabinet_name: 'Cabinet 1',
@@ -119,8 +119,7 @@ describe('access-log photo role views', () => {
     const photoViewer = screen.getByRole('dialog', { name: 'Access event photo viewer' })
     fireEvent.click(within(photoViewer).getByRole('button', { name: 'Zoom in' }))
     expect(within(photoViewer).getByText('125%')).toBeTruthy()
-    fireEvent.click(within(photoViewer).getByRole('button', { name: 'View at full size' }))
-    expect(within(photoViewer).getByRole('button', { name: 'View at full size' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(within(photoViewer).getByRole('button', { name: 'Fullscreen / View at full size' }))
     fireEvent.click(within(photoViewer).getByRole('button', { name: 'Fit to screen' }))
     fireEvent.click(within(photoViewer).getByRole('button', { name: 'Close photo viewer' }))
     expect(screen.queryByRole('dialog', { name: 'Access event photo viewer' })).toBeNull()

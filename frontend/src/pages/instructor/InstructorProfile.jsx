@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, BadgeCheck, BookOpen, Camera, Mail, Phone, Trash2, UploadCloud } from 'lucide-react'
 import api from '../../services/api.js'
+import { isNumericInstitutionalId } from '../../utils/institutionalIds.js'
 import Modal from '../../components/Modal.jsx'
 import PageHeader from '../../components/PageHeader'
 import { pluralize } from '../../utils/labels.js'
@@ -86,8 +87,14 @@ export default function InstructorProfile() {
   }, [previewSrc, profile])
 
   const handleInputChange = (field) => (event) => {
-    setForm((prev) => ({ ...prev, [field]: event.target.value }))
-    setValidationErrors((current) => ({ ...current, [field]: '' }))
+    const value = event.target.value
+    setForm((prev) => ({ ...prev, [field]: value }))
+    setValidationErrors((current) => ({
+      ...current,
+      [field]: field === 'instructor_id'
+        ? !value ? 'Enter your Employee ID.' : !isNumericInstitutionalId(value) ? 'Instructor ID must contain numbers only.' : ''
+        : '',
+    }))
     setError('')
   }
 
@@ -133,6 +140,7 @@ export default function InstructorProfile() {
     if (!trimmedForm.first_name) nextErrors.first_name = 'Enter your first name.'
     if (!trimmedForm.last_name) nextErrors.last_name = 'Enter your last name.'
     if (!trimmedForm.instructor_id) nextErrors.instructor_id = 'Enter your Employee ID.'
+    else if (!isNumericInstitutionalId(form.instructor_id)) nextErrors.instructor_id = 'Instructor ID must contain numbers only.'
     if (!trimmedForm.email) nextErrors.email = 'Enter your email address.'
     else if (!/^\S+@\S+\.\S+$/.test(trimmedForm.email)) nextErrors.email = 'Enter a valid email address.'
     setValidationErrors(nextErrors)
@@ -380,7 +388,7 @@ export default function InstructorProfile() {
         dirty={profileDirty || Boolean(selectedImage)}
         busy={saving || imageSaving}
         stepper={<FormStepper steps={profileEditSteps} currentStep={editStep} />}
-        actions={<FormActions onCancel={handleCancelEdit} onBack={editStep > 0 ? () => setEditStep(0) : undefined} onNext={handleContinue} isLastStep={editStep === profileEditSteps.length - 1} submitLabel="Save Changes" busy={saving || imageSaving} dirty={profileDirty || Boolean(selectedImage)} />}
+        actions={<FormActions onCancel={handleCancelEdit} onBack={editStep > 0 ? () => setEditStep(0) : undefined} onNext={handleContinue} isLastStep={editStep === profileEditSteps.length - 1} submitLabel="Save Changes" busy={saving || imageSaving} disabled={!isNumericInstitutionalId(form.instructor_id)} dirty={profileDirty || Boolean(selectedImage)} />}
       >
         <div className="space-y-4">
           <InlineFeedback>{error}</InlineFeedback>
@@ -390,7 +398,7 @@ export default function InstructorProfile() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <FormField label="First name" required error={validationErrors.first_name}>{({ id, describedBy, invalid }) => <input id={id} value={form.first_name} onChange={handleInputChange('first_name')} className={controlClass(invalid)} autoComplete="given-name" aria-describedby={describedBy} aria-invalid={invalid} />}</FormField>
                   <FormField label="Last name" required error={validationErrors.last_name}>{({ id, describedBy, invalid }) => <input id={id} value={form.last_name} onChange={handleInputChange('last_name')} className={controlClass(invalid)} autoComplete="family-name" aria-describedby={describedBy} aria-invalid={invalid} />}</FormField>
-                  <FormField label="Employee ID" required error={validationErrors.instructor_id}>{({ id, describedBy, invalid }) => <input id={id} value={form.instructor_id} onChange={handleInputChange('instructor_id')} className={controlClass(invalid)} aria-describedby={describedBy} aria-invalid={invalid} />}</FormField>
+                  <FormField label="Employee ID" required error={validationErrors.instructor_id}>{({ id, describedBy, invalid }) => <input id={id} type="text" inputMode="numeric" pattern="[0-9]*" value={form.instructor_id} onChange={handleInputChange('instructor_id')} className={controlClass(invalid)} aria-describedby={describedBy} aria-invalid={invalid} />}</FormField>
                   <FormField label="Username" helper="Login credentials are managed through registration and account-security flows.">{({ id, describedBy }) => <input id={id} value={form.username} readOnly className={controlClass(false, 'bg-slate-100 text-slate-500')} autoComplete="username" aria-describedby={describedBy} aria-readonly="true" />}</FormField>
                   <FormField label="Email Address" required error={validationErrors.email}>{({ id, describedBy, invalid }) => <input id={id} type="email" value={form.email} onChange={handleInputChange('email')} className={controlClass(invalid)} autoComplete="email" aria-describedby={describedBy} aria-invalid={invalid} />}</FormField>
                   <FormField label="Contact Number" optional error={validationErrors.contact_number}>{({ id, describedBy, invalid }) => <input id={id} type="tel" value={form.contact_number} onChange={handleInputChange('contact_number')} className={controlClass(invalid)} autoComplete="tel" aria-describedby={describedBy} aria-invalid={invalid} />}</FormField>

@@ -62,7 +62,7 @@ const SummaryStat = ({ icon, label, value }) => (
   </div>
 )
 
-export default function UserDrawer({ user, onClose, onAction }) {
+export default function UserDrawer({ user, onClose }) {
   const [logs, setLogs] = useState([])
   const [submissions, setSubmissions] = useState([])
   const [activities, setActivities] = useState([])
@@ -237,13 +237,7 @@ export default function UserDrawer({ user, onClose, onAction }) {
             <InfoCard icon={<Badge size={16} />} label="Username" value={user.username || '—'} />
             <InfoCard icon={<Badge size={16} />} label="Full Name" value={displayName} />
             <InfoCard icon={<Mail size={16} />} label="Email" value={user.email || '—'} />
-            <InfoCard icon={<Wifi size={16} />} label="NFC UID" value={user.nfc_uid ? <span className="break-all font-medium text-slate-900">{user.nfc_uid}</span> : 'Not assigned'} />
-            <InfoCard icon={<Clock3 size={16} />} label="Last Login" value={formatDate(user.last_login)} />
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" onClick={() => onAction?.('assign_nfc', user)} className="inline-flex min-h-10 items-center gap-2 rounded-md border border-slate-200 px-3 text-sm font-semibold text-[#002B5B] hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFC107]">
-                <Wifi size={16} />{user.nfc_uid ? 'Change NFC UID' : 'Assign NFC UID'}
-              </button>
+            <InfoCard icon={<Wifi size={16} />} label="NFC Registration" value={user.nfc_registered ? 'Registered' : 'Not registered'} />
             </div>
           </section>
 

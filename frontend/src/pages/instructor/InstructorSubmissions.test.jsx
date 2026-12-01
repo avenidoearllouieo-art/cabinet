@@ -9,7 +9,7 @@ vi.mock('../../services/api.js', () => ({ default: { get: vi.fn(), post: vi.fn()
 
 const submission = {
   id: 21,
-  student_id: 'STU-21',
+  student_id: '000021',
   student_name: 'Jordan',
   student_last_name: 'Lee',
   student_section: 'Section A',
@@ -42,7 +42,7 @@ describe('InstructorSubmissions', () => {
     render(<MemoryRouter><InstructorSubmissions /></MemoryRouter>)
 
     expect(await screen.findByText('Jordan Lee')).toBeTruthy()
-    expect(screen.getByText('STU-21')).toBeTruthy()
+    expect(screen.getByText('000021')).toBeTruthy()
     expect(screen.getByRole('columnheader', { name: 'Student' })).toBeTruthy()
     expect(screen.queryByRole('columnheader', { name: 'Last Updated' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Grade' }))

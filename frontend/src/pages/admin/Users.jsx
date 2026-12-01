@@ -407,7 +407,7 @@ export default function Users() {
                 {bulkMenuItem('export_excel', 'Export Excel', FileSpreadsheet)}
               </>
             </AnchoredMenu>
-            {protectedSelection.length > 0 && <span className="text-xs text-amber-800">Protected administrator accounts cannot be deactivated or deleted here.</span>}
+            {protectedSelection.length > 0 && <span className="text-xs text-amber-800">{protectedSelection.length} protected administrator {protectedSelection.length === 1 ? 'account' : 'accounts'}; {Math.max(0, selectedIds.length - protectedSelection.length)} eligible. Protected accounts will not be changed.</span>}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3 text-right text-sm text-slate-500">
             <span>{pluralize(filteredUsers.length, 'result')}{selectedIds.length > 0 && <span className="ml-2 font-semibold text-[#002B5B]">{pluralize(selectedIds.length, 'user')} selected</span>}</span>
@@ -557,7 +557,7 @@ export default function Users() {
     setPendingAction({ type: `bulk_${action}`, ids: [...selectedIds] })
   }
 
-  async function handleConfirmAction(payload) {
+  async function handleConfirmAction() {
     if (!pendingAction || actionBusy) return
     if (pendingAction.type === 'reset_password') {
       setPendingAction(null)
@@ -569,14 +569,6 @@ export default function Users() {
     const action = isBulk ? pendingAction.type.slice(5) : pendingAction.type
     const user = pendingAction.user
     const ids = isBulk ? pendingAction.ids : [getUserId(user)]
-    if (action === 'assign_nfc') {
-      const requestedUid = String(payload?.nfc_uid || '').trim().toLowerCase()
-      const duplicate = users.find((candidate) => String(candidate.nfc_uid || '').trim().toLowerCase() === requestedUid && String(getUserId(candidate)) !== String(ids[0]))
-      if (duplicate) {
-        setActionError('This NFC UID is already assigned to another user.')
-        return
-      }
-    }
     setActionBusy(true)
     setActionError('')
     let completed = 0
@@ -587,7 +579,7 @@ export default function Users() {
         try {
           if (action === 'delete') await api.delete(`/users/${id}/`)
           else {
-            const body = action === 'assign_nfc' ? payload : { is_active: action === 'activate' }
+            const body = { is_active: action === 'activate' }
             const response = await api.patch(`/users/${id}/`, body)
             if (!isBulk && response.data) {
               setDrawerUser((current) => String(getUserId(current)) === String(id) ? { ...current, ...response.data } : current)
@@ -604,7 +596,7 @@ export default function Users() {
       if (completed) {
         setSelectedIds((current) => current.filter((id) => !ids.includes(id)))
         await fetchUsers()
-        const verb = action === 'assign_nfc' ? 'NFC UID updated' : action === 'activate' ? 'Account activated' : action === 'deactivate' ? 'Account deactivated' : 'Account deleted'
+        const verb = action === 'activate' ? 'Account activated' : action === 'deactivate' ? 'Account deactivated' : 'Account deleted'
         if (completed === ids.length) showToast(isBulk ? `${completed} accounts updated.` : `${verb}.`, 'success')
       }
       if (completed === ids.length || isBulk) setPendingAction(null)

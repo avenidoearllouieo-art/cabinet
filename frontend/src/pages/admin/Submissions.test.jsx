@@ -18,7 +18,7 @@ describe('Admin Submissions', () => {
         id: 8,
         student_name: 'Student',
         student_last_name: 'Alvarez',
-        student_id: 'ST-8',
+        student_id: '000008',
         activity_title: 'Lab Report',
         submitted_at: '2026-08-11T03:00:00Z',
         score: null,
@@ -30,7 +30,8 @@ describe('Admin Submissions', () => {
 
     render(<MemoryRouter><Submissions /></MemoryRouter>)
 
-    expect(await screen.findByText('Lab Report')).toBeTruthy()
+    expect(await screen.findByRole('option', { name: 'Lab Report' })).toBeTruthy()
+    expect(screen.getByRole('row', { name: /Lab Report/ })).toBeTruthy()
     expect(screen.getByRole('searchbox', { name: 'Search submissions' })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Filter activity' })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Filter submission status' })).toBeTruthy()

@@ -1,4 +1,5 @@
 import secrets
+import re
 
 from django.conf import settings
 from django.contrib import admin
@@ -56,10 +57,17 @@ class CustomUserChangeForm(UserChangeForm):
     class Meta:
         model = User
         fields = (
-            'username', 'email', 'student_id', 'instructor_id', 'first_name', 'last_name',
-            'section', 'assigned_sections', 'nfc_uid', 'profile_image',
+            'username', 'email', 'student_id', 'instructor_id', 'administrator_id', 'first_name', 'last_name',
+            'section', 'assigned_sections', 'profile_image',
             'is_active', 'is_staff', 'is_superuser', 'role'
         )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field_name in ('student_id', 'instructor_id', 'administrator_id'):
+            if field_name in self.fields:
+                self.fields[field_name].strip = False
+                self.fields[field_name].widget.attrs.update({'inputmode': 'numeric', 'pattern': '[0-9]*'})
 
 
 @admin.register(User)
@@ -69,11 +77,11 @@ class CustomUserAdmin(BaseUserAdmin):
     autocomplete_fields = ('section', 'assigned_sections')
     list_display = ('username', 'email', 'first_name', 'last_name', 'role', 'is_staff', 'is_superuser')
     list_filter = ('role', 'is_staff', 'is_superuser', 'is_active')
-    search_fields = ('username', 'email', 'student_id', 'instructor_id', 'first_name', 'last_name')
+    search_fields = ('username', 'email', 'student_id', 'instructor_id', 'administrator_id', 'first_name', 'last_name')
     ordering = ('username',)
     fieldsets = (
         (None, {'fields': ('username', 'password')}),
-        ('Personal info', {'fields': ('first_name', 'last_name', 'email', 'section', 'student_id', 'instructor_id', 'nfc_uid', 'assigned_sections', 'profile_image')}),
+        ('Personal info', {'fields': ('first_name', 'last_name', 'email', 'section', 'student_id', 'instructor_id', 'administrator_id', 'assigned_sections', 'profile_image')}),
         ('Permissions', {'fields': ('role', 'is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
         ('Important dates', {'fields': ('last_login', 'date_joined')}),
     )
@@ -111,13 +119,21 @@ class StudentCreationForm(forms.ModelForm):
     password2 = forms.CharField(label='Password confirmation', widget=forms.PasswordInput, required=False)
     username = forms.CharField(required=False, label='Username')
 
+    def clean_student_id(self):
+        value = self.cleaned_data.get('student_id')
+        if value and not re.fullmatch(r'[0-9]+', value):
+            raise forms.ValidationError('Student ID must contain numbers only.')
+        return value
+
     class Meta:
         model = StudentProfile
-        fields = ('username', 'first_name', 'last_name', 'student_id', 'email', 'section', 'nfc_uid', 'profile_image', 'is_active')
+        fields = ('username', 'first_name', 'last_name', 'student_id', 'email', 'section', 'profile_image', 'is_active')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.instance.role = User.RoleChoices.STUDENT
+        self.fields['student_id'].strip = False
+        self.fields['student_id'].widget.attrs.update({'inputmode': 'numeric', 'pattern': '[0-9]*'})
 
     def clean_password2(self):
         p1 = self.cleaned_data.get('password1')
@@ -183,13 +199,21 @@ class InstructorCreationForm(forms.ModelForm):
     instructor_id = forms.CharField(required=False, label='Instructor ID')
     username = forms.CharField(required=False, label='Username')
 
+    def clean_instructor_id(self):
+        value = self.cleaned_data.get('instructor_id')
+        if value and not re.fullmatch(r'[0-9]+', value):
+            raise forms.ValidationError('Instructor ID must contain numbers only.')
+        return value
+
     class Meta:
         model = InstructorProfile
-        fields = ('username', 'first_name', 'last_name', 'instructor_id', 'email', 'assigned_sections', 'nfc_uid', 'profile_image', 'is_active')
+        fields = ('username', 'first_name', 'last_name', 'instructor_id', 'email', 'assigned_sections', 'profile_image', 'is_active')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.instance.role = User.RoleChoices.INSTRUCTOR
+        self.fields['instructor_id'].strip = False
+        self.fields['instructor_id'].widget.attrs.update({'inputmode': 'numeric', 'pattern': '[0-9]*'})
 
     def clean_password2(self):
         p1 = self.cleaned_data.get('password1')
@@ -209,9 +233,6 @@ class InstructorCreationForm(forms.ModelForm):
         user.set_password(self.cleaned_data['password1'])
         user.role = User.RoleChoices.INSTRUCTOR
         user.is_staff = False
-        # set nfc_uid if provided in the form
-        if self.cleaned_data.get('nfc_uid'):
-            user.nfc_uid = self.cleaned_data.get('nfc_uid')
         try:
             user.full_clean()
         except forms.ValidationError:
@@ -236,17 +257,27 @@ class AdminCreationForm(forms.ModelForm):
     password2 = forms.CharField(label='Password confirmation', widget=forms.PasswordInput)
     username = forms.CharField(required=False, label='Username')
 
+    def clean_administrator_id(self):
+        value = self.cleaned_data.get('administrator_id')
+        if value and not value.strip():
+            raise forms.ValidationError('This field is required.', code='required')
+        if value and not re.fullmatch(r'[0-9]+', value):
+            raise forms.ValidationError('Administrator ID must contain numbers only.')
+        return value
+
     class Meta:
         model = AdminProfile
         fields = (
             'username', 'first_name', 'last_name', 'email', 'administrator_id',
-            'nfc_uid', 'profile_image', 'is_active',
+            'profile_image', 'is_active',
         )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.instance.role = User.RoleChoices.ADMIN
         self.fields['administrator_id'].required = True
+        self.fields['administrator_id'].strip = False
+        self.fields['administrator_id'].widget.attrs.update({'inputmode': 'numeric', 'pattern': '[0-9]*'})
 
     def clean(self):
         cleaned_data = super().clean()
@@ -267,9 +298,6 @@ class AdminCreationForm(forms.ModelForm):
         user.role = User.RoleChoices.ADMIN
         user.is_staff = True
         user.is_superuser = True
-        # ensure NFC set if provided
-        if self.cleaned_data.get('nfc_uid'):
-            user.nfc_uid = self.cleaned_data.get('nfc_uid')
         try:
             user.full_clean()
         except forms.ValidationError:
@@ -382,7 +410,7 @@ class StudentProfileAdmin(admin.ModelAdmin):
     def get_fieldsets(self, request, obj=None):
         if obj:
             return (
-                (None, {'fields': ('username', 'student_id', 'first_name', 'last_name', 'email', 'section', 'nfc_uid', 'profile_image', 'is_active')}),
+                (None, {'fields': ('username', 'student_id', 'first_name', 'last_name', 'email', 'section', 'profile_image', 'is_active')}),
             )
         return super().get_fieldsets(request, obj)
 
@@ -514,7 +542,7 @@ class InstructorProfileAdmin(admin.ModelAdmin):
     def get_fieldsets(self, request, obj=None):
         if obj:
             return (
-                (None, {'fields': ('username', 'instructor_id', 'first_name', 'last_name', 'email', 'assigned_sections', 'nfc_uid', 'profile_image', 'is_active')}),
+                (None, {'fields': ('username', 'instructor_id', 'first_name', 'last_name', 'email', 'assigned_sections', 'profile_image', 'is_active')}),
             )
         return super().get_fieldsets(request, obj)
 
@@ -561,7 +589,7 @@ class AdminProfileAdmin(admin.ModelAdmin):
     def get_fieldsets(self, request, obj=None):
         if obj:
             return (
-                (None, {'fields': ('username', 'first_name', 'last_name', 'email', 'nfc_uid', 'profile_image', 'is_active', 'is_staff', 'is_superuser')}),
+                (None, {'fields': ('username', 'first_name', 'last_name', 'email', 'administrator_id', 'profile_image', 'is_active', 'is_staff', 'is_superuser')}),
             )
         return super().get_fieldsets(request, obj)
 

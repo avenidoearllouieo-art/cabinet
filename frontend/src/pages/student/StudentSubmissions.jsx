@@ -187,25 +187,25 @@ export default function StudentSubmissions() {
       <div className="dashboard-stat-grid grid grid-cols-2 gap-2.5 max-[319px]:grid-cols-1 min-[1024px]:grid-cols-4 lg:gap-4">
         <StatCard
           icon={<FilePlus size={18} />}
-          label={pluralize(stats.submitted, 'Submission', 'Submissions')}
+          label="Total Submissions"
           value={stats.submitted}
           subtitle="Activities submitted"
         />
         <StatCard
           icon={<Clock size={18} />}
-          label={`${pluralize(stats.underReview, 'Submission', 'Submissions')} Under Review`}
+          label="Under Review"
           value={stats.underReview}
           subtitle="Awaiting instructor review"
         />
         <StatCard
           icon={<CheckCircle2 size={18} />}
-          label={`Graded ${pluralize(stats.graded, 'Submission', 'Submissions')}`}
+          label="Graded Submissions"
           value={stats.graded}
           subtitle="Completed with scores"
         />
         <StatCard
           icon={<RotateCcw size={18} />}
-          label={`Returned ${pluralize(stats.returnedForRevision, 'Submission', 'Submissions')} for Revision`}
+          label="Returned for Revision"
           value={stats.returnedForRevision}
           subtitle="Needs revision"
         />

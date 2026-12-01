@@ -440,6 +440,10 @@ def validate_student_rows(rows):
             if not value:
                 row_errors.append(_row_error(row_number, column, f'{column} is required.'))
 
+        if student_id and not student_id.isascii():
+            row_errors.append(_row_error(row_number, 'student_id', 'Student ID must contain numbers only.'))
+        elif student_id and not re.fullmatch(r'[0-9]+', student_id):
+            row_errors.append(_row_error(row_number, 'student_id', 'Student ID must contain numbers only.'))
         if student_id and len(student_id) > User._meta.get_field('student_id').max_length:
             row_errors.append(_row_error(row_number, 'student_id', 'Student ID is too long.'))
         if email:
@@ -652,6 +656,10 @@ def validate_instructor_rows(rows):
             if not value:
                 row_errors.append(_row_error(row_number, column, f'{column} is required.'))
 
+        if instructor_id and not instructor_id.isascii():
+            row_errors.append(_row_error(row_number, 'instructor_id', 'Instructor ID must contain numbers only.'))
+        elif instructor_id and not re.fullmatch(r'[0-9]+', instructor_id):
+            row_errors.append(_row_error(row_number, 'instructor_id', 'Instructor ID must contain numbers only.'))
         if instructor_id and len(instructor_id) > User._meta.get_field('instructor_id').max_length:
             row_errors.append(_row_error(row_number, 'instructor_id', 'Instructor ID is too long.'))
         if email:

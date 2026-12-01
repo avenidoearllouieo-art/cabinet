@@ -19,7 +19,7 @@ describe('InstructorSectionStudents', () => {
         id: 8,
         first_name: 'Mika',
         last_name: 'Reyes',
-        student_id: 'ST-8',
+        student_id: '000008',
         email: 'mika@example.edu',
         section_name: 'Section A',
         is_active: true,
@@ -35,7 +35,7 @@ describe('InstructorSectionStudents', () => {
     )
 
     expect(await screen.findByText('Mika Reyes')).toBeTruthy()
-    expect(screen.getByText('ST-8')).toBeTruthy()
+    expect(screen.getByText('000008')).toBeTruthy()
     expect(screen.queryByText('NFC UID')).toBeNull()
     expect(screen.queryByText('STUDENT-UID-PRIVATE')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Edit User' })).toBeNull()

@@ -4,7 +4,8 @@ import api from '../../services/api.js'
 import DataTable from '../../components/DataTable'
 import PageHeader from '../../components/PageHeader'
 import Modal from '../../components/Modal.jsx'
-import StatisticsStrip from '../../components/StatisticsStrip.jsx'
+import StatCard from '../../components/StatCard.jsx'
+import { CheckCircle2, Clock3, KeyRound, ShieldAlert } from 'lucide-react'
 import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
 
 const formatDate = (value) => {
@@ -30,10 +31,8 @@ export default function PasswordRecoveryHistory() {
   const [selectedRequest, setSelectedRequest] = useState(null)
   const [recoveryStats, setRecoveryStats] = useState(null)
   const [loadedRecoveryStatsKey, setLoadedRecoveryStatsKey] = useState('')
-  const [recoveryStatsError, setRecoveryStatsError] = useState(false)
   const [recoveryStatsRange, setRecoveryStatsRange] = useState('30d')
-  const [recoveryStatsRetry, setRecoveryStatsRetry] = useState(0)
-  const recoveryStatsRequestKey = `${recoveryStatsRange}:${recoveryStatsRetry}`
+  const recoveryStatsRequestKey = `${recoveryStatsRange}:stats`
   const recoveryStatsLoading = loadedRecoveryStatsKey !== recoveryStatsRequestKey
   const [statusFilter, setStatusFilter] = useState('')
   const requestKey = `${view}:${page}:${reload}`
@@ -72,24 +71,22 @@ export default function PasswordRecoveryHistory() {
       .then((response) => {
         if (!active) return
         setRecoveryStats(response.data)
-        setRecoveryStatsError(false)
       })
       .catch(() => {
         if (!active) return
         setRecoveryStats(null)
-        setRecoveryStatsError(true)
       })
       .finally(() => {
         if (active) setLoadedRecoveryStatsKey(recoveryStatsRequestKey)
       })
     return () => { active = false }
-  }, [recoveryStatsRange, recoveryStatsRetry, recoveryStatsRequestKey])
+  }, [recoveryStatsRange, recoveryStatsRequestKey])
 
   const requestColumns = [
     { key: 'requested_at', label: 'Created', render: formatDate },
     { key: 'student_name', label: 'Student' },
     { key: 'section', label: 'Section' },
-    { key: 'account_reference', label: 'Account' },
+    { key: 'identifier', label: 'User ID', render: (value, row) => row.identifier_label === 'Unrecognized account' ? 'Unrecognized account' : (value || row.account_reference || 'Not recorded') },
     { key: 'status', label: 'Status', render: (value) => ({ pending: 'Pending Verification', verified: 'Verified – Awaiting Reset', used: 'Completed', expired: 'Expired', cancelled: 'Cancelled' }[value] || formatLabel(value)) },
     { key: 'nfc_verification_attempt_count', label: 'Verification attempts', render: (value) => Number(value || 0) },
     { key: 'nfc_verified', label: 'NFC', render: (value) => value ? 'Verified' : 'Not verified' },
@@ -101,7 +98,7 @@ export default function PasswordRecoveryHistory() {
   const columns = view === 'requests' ? requestColumns : [
     { key: 'timestamp', label: 'Date & time', render: formatDate },
     { key: 'student_name', label: 'Student' },
-    { key: 'account_reference', label: 'Account' },
+    { key: 'identifier', label: 'User ID', render: (value, row) => row.identifier_label === 'Unrecognized account' ? 'Unrecognized account' : (value || row.account_reference || 'Not recorded') },
     { key: 'event_type', label: 'Event', render: formatLabel },
     { key: 'outcome', label: 'Outcome', render: formatLabel },
     { key: 'request_status', label: 'Request status', render: formatLabel },
@@ -129,17 +126,12 @@ export default function PasswordRecoveryHistory() {
 
       {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">{error}</div>}
 
-      <StatisticsStrip
-        loading={recoveryStatsLoading}
-        error={recoveryStatsError ? 'Statistics unavailable' : ''}
-        onRetry={() => setRecoveryStatsRetry((value) => value + 1)}
-        items={[
-          { key: 'pending', label: 'Pending Verification', value: recoveryStats?.pending_verification },
-          { key: 'awaiting', label: 'Awaiting Password Reset', value: recoveryStats?.awaiting_password_reset ?? recoveryStats?.verified_awaiting_completion },
-          { key: 'completed', label: 'Completed Requests', value: recoveryStats?.completed_requests ?? recoveryStats?.completed_in_range },
-          { key: 'expired', label: 'Expired Requests', value: recoveryStats?.expired_requests },
-        ]}
-      />
+      <section className="dashboard-stat-grid grid grid-cols-2 gap-2.5 max-[319px]:grid-cols-1 min-[1024px]:grid-cols-4 lg:gap-4" aria-label="Password recovery statistics">
+        <StatCard icon={<Clock3 />} label="Pending Verification" value={recoveryStatsLoading ? '—' : recoveryStats?.pending_verification ?? 0} subtitle={recoveryStatsRange === 'today' ? 'Today' : 'Current pending requests'} bgColor="bg-amber-50" textColor="text-amber-700" />
+        <StatCard icon={<KeyRound />} label="Awaiting Password Reset" value={recoveryStatsLoading ? '—' : recoveryStats?.awaiting_password_reset ?? recoveryStats?.verified_awaiting_completion ?? 0} subtitle="Verified and usable" bgColor="bg-blue-50" textColor="text-blue-800" />
+        <StatCard icon={<CheckCircle2 />} label="Completed Requests" value={recoveryStatsLoading ? '—' : recoveryStats?.completed_requests ?? recoveryStats?.completed_in_range ?? 0} subtitle="Selected period" bgColor="bg-emerald-50" textColor="text-emerald-700" />
+        <StatCard icon={<ShieldAlert />} label="Expired Requests" value={recoveryStatsLoading ? '—' : recoveryStats?.expired_requests ?? 0} subtitle="Selected period" bgColor="bg-rose-50" textColor="text-rose-700" />
+      </section>
 
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm text-slate-600">Period
@@ -190,7 +182,7 @@ export default function PasswordRecoveryHistory() {
           <ExpandedDetailsGrid
             items={view === 'requests' ? [
               { label: 'Student', value: row.student_name || 'Unknown account' },
-              { label: 'Masked account', value: row.account_reference || '••••' },
+              { label: row.identifier_label || 'User ID', value: row.identifier_label === 'Unrecognized account' ? 'Unrecognized account' : (row.identifier || row.account_reference || 'Not recorded') },
               { label: 'Requested at', value: formatDate(row.requested_at) },
               { label: 'Latest verification', value: row.nfc_verified ? 'NFC verified' : 'Not verified' },
               { label: 'Verification attempts', value: Number(row.nfc_verification_attempt_count || 0) },
@@ -204,7 +196,7 @@ export default function PasswordRecoveryHistory() {
               { label: 'Reason', value: row.reason_code ? formatLabel(row.reason_code) : 'No reason recorded' },
               { label: 'Request status', value: formatLabel(row.request_status) },
               { label: 'Student', value: row.student_name || 'Unknown account' },
-              { label: 'Masked account', value: row.account_reference || '••••' },
+              { label: row.identifier_label || 'User ID', value: row.identifier_label === 'Unrecognized account' ? 'Unrecognized account' : (row.identifier || row.account_reference || 'Not recorded') },
               { label: 'Timestamp', value: formatDate(row.timestamp) },
             ]}
           />

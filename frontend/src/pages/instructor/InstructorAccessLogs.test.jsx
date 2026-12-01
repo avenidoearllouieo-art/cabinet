@@ -12,7 +12,7 @@ describe('InstructorAccessLogs', () => {
     vi.resetAllMocks()
   })
 
-  it('uses Access History labels and searches real records without UID controls', async () => {
+  it('uses Access Logs labels and searches real records without UID controls', async () => {
     const log = {
       id: 2,
       student_name: 'Casey Alpha',
@@ -34,7 +34,7 @@ describe('InstructorAccessLogs', () => {
 
     render(<MemoryRouter><InstructorAccessLogs /></MemoryRouter>)
 
-    expect(await screen.findByRole('heading', { name: 'Access History' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Access Logs' })).toBeTruthy()
     expect(screen.getByText('Monitor cabinet access activity for students in your assigned sections.')).toBeTruthy()
     expect(await screen.findByText('Casey Alpha')).toBeTruthy()
     expect(screen.getByRole('searchbox', { name: 'Search logs' }).getAttribute('placeholder')).toBe('Search student ID, name, or cabinet')

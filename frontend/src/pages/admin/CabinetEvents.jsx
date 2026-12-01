@@ -8,6 +8,8 @@ import SearchField from '../../components/SearchField.jsx'
 import Modal from '../../components/Modal.jsx'
 import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
 import CabinetRecovery from './CabinetRecovery.jsx'
+import StatCard from '../../components/StatCard.jsx'
+import { Activity, CheckCircle2, Clock3, ShieldAlert } from 'lucide-react'
 
 export default function CabinetEvents() {
   const [events, setEvents] = useState([])
@@ -126,19 +128,14 @@ export default function CabinetEvents() {
       <PageHeader
         title="Cabinet Sessions Management"
         description="Monitor complete cabinet usage sessions and preserve raw access events separately."
+        action={<CabinetRecovery onRecovered={() => { void fetchEvents(); void fetchStats() }} />}
       />
 
-      <CabinetRecovery onRecovered={() => { void fetchEvents(); void fetchStats() }} />
-
-      <section className="grid grid-cols-2 divide-x divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white py-3 shadow-sm sm:grid-cols-4 sm:divide-y-0" aria-label="Cabinet session statistics">
-        {[
-          ['Active Sessions', sessionStats.active_sessions],
-          ['Completed Sessions', sessionStats.completed_sessions],
-          ['Average Duration', sessionStats.average_completed_duration_seconds ? `${Math.floor(sessionStats.average_completed_duration_seconds / 60)} min` : '0 min'],
-          ['Pending Closing Attendance', sessionStats.sessions_pending_closing_attendance],
-        ].map(([label, value]) => (
-          <div key={label} className="px-3 py-2 text-center"><strong className="block text-2xl text-taptrack-navy">{value}</strong><span className="mt-1 block text-xs font-semibold text-slate-500">{label}</span></div>
-        ))}
+      <section className="dashboard-stat-grid grid grid-cols-2 gap-2.5 max-[319px]:grid-cols-1 min-[1024px]:grid-cols-4 lg:gap-4" aria-label="Cabinet session statistics">
+        <StatCard icon={<Activity />} label="Active Sessions" value={sessionStats.active_sessions} subtitle="Currently open" bgColor="bg-amber-50" textColor="text-amber-700" />
+        <StatCard icon={<CheckCircle2 />} label="Completed Sessions" value={sessionStats.completed_sessions} subtitle="Within the selected date range" bgColor="bg-emerald-50" textColor="text-emerald-700" />
+        <StatCard icon={<Clock3 />} label="Average Duration" value={sessionStats.average_completed_duration_seconds ? `${Math.floor(sessionStats.average_completed_duration_seconds / 60)} min` : '0 min'} subtitle="Completed sessions" bgColor="bg-blue-50" textColor="text-blue-800" />
+        <StatCard icon={<ShieldAlert />} label="Pending Closing Attendance" value={sessionStats.sessions_pending_closing_attendance} subtitle="Requires follow-up" bgColor="bg-rose-50" textColor="text-rose-700" />
       </section>
 
       {error && (
@@ -210,7 +207,6 @@ export default function CabinetEvents() {
                 { label: 'Opened at', value: formatTimestamp(row.opened_at) },
                 { label: 'Closed at', value: row.closed_at ? formatTimestamp(row.closed_at) : 'Session still active' },
                 { label: 'Duration', value: formatDuration(row.duration_seconds) },
-                { label: 'Motor outcome', value: row.motor_command_outcome || 'Not recorded' },
               ]}
             />
           )}
@@ -259,8 +255,6 @@ export default function CabinetEvents() {
               <div><dt className="text-slate-500">Opening attendance</dt><dd>{selectedEvent.opening_attendance_count}</dd></div>
               <div><dt className="text-slate-500">Closing attendance</dt><dd>{selectedEvent.closing_attendance_count}</dd></div>
               <div><dt className="text-slate-500">Pending attendance</dt><dd>{selectedEvent.pending_attendance_count}</dd></div>
-              <div><dt className="text-slate-500">Motor command</dt><dd>{selectedEvent.motor_command_outcome}</dd></div>
-              <div><dt className="text-slate-500">Physical movement</dt><dd>{selectedEvent.physical_movement_status}</dd></div>
               <div><dt className="text-slate-500">Duration</dt><dd>{formatDuration(selectedEvent.status === 'closed' && !selectedEvent.closed_at ? null : selectedEvent.duration_seconds)}</dd></div>
             </dl>
 

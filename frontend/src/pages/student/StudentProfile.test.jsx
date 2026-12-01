@@ -16,7 +16,7 @@ describe('StudentProfile', () => {
     api.get.mockResolvedValue({ data: {
       username: 'student',
       role: 'student',
-      student_id: 'STU-001',
+      student_id: '000001',
       first_name: 'Student',
       last_name: 'One',
       email: 'student@example.test',
@@ -58,7 +58,7 @@ describe('StudentProfile', () => {
 
   it('uploads the picture immediately and keeps profile changes navigable and saveable', async () => {
     const currentProfile = {
-      username: 'student', role: 'student', student_id: 'STU-001', first_name: 'Student', last_name: 'One',
+      username: 'student', role: 'student', student_id: '000001', first_name: 'Student', last_name: 'One',
       email: 'student@example.test', contact_number: '555-0001', is_active: true,
     }
     api.get.mockResolvedValue({ data: currentProfile })

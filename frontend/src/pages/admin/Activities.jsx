@@ -257,10 +257,10 @@ export default function Activities() {
       />
 
       <div className="dashboard-stat-grid grid grid-cols-2 gap-2.5 max-[319px]:grid-cols-1 min-[1024px]:grid-cols-4 lg:gap-4">
-        <SummaryCard icon={ClipboardList} title={`Total ${pluralize(totalActivities, 'Activity', 'Activities')}`} value={totalActivities} trendText="All recorded activities" iconBg="bg-blue-50" iconColor="text-blue-900" />
-        <SummaryCard icon={CalendarDays} title={`Published ${pluralize(activeActivities, 'Activity', 'Activities')}`} value={activeActivities} trendText="Visible to assigned students" iconBg="bg-emerald-50" iconColor="text-emerald-900" />
-        <SummaryCard icon={CalendarCheck} title={`${pluralize(dueTodayActivities, 'Activity', 'Activities')} Due Today`} value={dueTodayActivities} trendText="Scheduled for today" iconBg="bg-amber-50" iconColor="text-amber-900" />
-        <SummaryCard icon={XCircle} title={`Closed ${pluralize(closedActivities, 'Activity', 'Activities')}`} value={closedActivities} trendText="Closed or expired" iconBg="bg-slate-100" iconColor="text-slate-700" />
+        <SummaryCard icon={ClipboardList} title="Total Activities" value={totalActivities} trendText="All recorded activities" iconBg="bg-blue-50" iconColor="text-blue-900" />
+        <SummaryCard icon={CalendarDays} title="Published Activities" value={activeActivities} trendText="Visible to assigned students" iconBg="bg-emerald-50" iconColor="text-emerald-900" />
+        <SummaryCard icon={CalendarCheck} title="Activities Due Today" value={dueTodayActivities} trendText="Scheduled for today" iconBg="bg-amber-50" iconColor="text-amber-900" />
+        <SummaryCard icon={XCircle} title="Closed Activities" value={closedActivities} trendText="Closed or expired" iconBg="bg-slate-100" iconColor="text-slate-700" />
       </div>
 
       {error && (
@@ -346,14 +346,13 @@ export default function Activities() {
                   </dl>
                   {progress !== null && <div className="mt-2"><div className="h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-[#FFC107]" style={{ width: `${progress}%` }} /></div><p className="mt-1 text-right text-[10px] text-slate-500">{progress}% submitted</p></div>}
                   <button type="button" aria-expanded={expanded} onClick={toggleExpanded} className="mt-2 min-h-9 text-xs font-semibold text-[#1d5b91] hover:underline">{expanded ? 'Hide details' : 'More details'}</button>
-                  {expanded && <div className="mt-2 grid gap-2 border-t border-slate-100 pt-2 text-xs sm:grid-cols-2"><p className="whitespace-pre-wrap break-words sm:col-span-2"><strong>Description:</strong> {row.description || 'No description provided'}</p><p><strong>Activity type:</strong> {getActivityType(row)}</p><p><strong>Due date:</strong> {formatDate(row.due_date)}</p></div>}
+                  {expanded && <div className="mt-2 grid gap-2 border-t border-slate-100 pt-2 text-xs sm:grid-cols-2"><p className="whitespace-pre-wrap break-words sm:col-span-2"><strong>Description:</strong> {row.description || 'No description provided'}</p><p><strong>Created:</strong> {formatDate(row.created_at)}</p><p><strong>Due date:</strong> {formatDate(row.due_date)}</p></div>}
                 </div>
               )
             }}
             renderExpandedRow={(row) => (
               <ExpandedDetailsGrid
                 items={[
-                  { label: 'Activity Type', value: getActivityType(row) },
                   { label: 'Assigned Instructor', value: row.assigned_instructor_name || row.instructor_name || `${row.created_by_name || ''} ${row.created_by_last_name || ''}`.trim() || 'No instructor assigned' },
                   { label: 'Assigned Sections', value: getActivitySectionNames(row).join(', ') || 'No section assigned' },
                   { label: 'Deadline', value: formatDate(row.due_date) },

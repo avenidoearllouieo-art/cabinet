@@ -11,7 +11,7 @@ const profile = {
   role: 'instructor',
   first_name: 'Rae',
   last_name: 'Santos',
-  instructor_id: 'EMP-8',
+  instructor_id: '000008',
   username: 'rae.teacher',
   email: 'rae@example.edu',
   contact_number: '555-1000',
@@ -94,7 +94,7 @@ describe('InstructorProfile', () => {
     expect(api.patch).toHaveBeenCalledWith('/users/update_profile/', {
       first_name: 'Rae',
       last_name: 'Santos',
-      instructor_id: 'EMP-8',
+      instructor_id: '000008',
       email: 'rae@example.edu',
       contact_number: '555-2000',
     })
@@ -126,9 +126,9 @@ describe('InstructorProfile', () => {
     await screen.findByRole('heading', { name: 'Profile' })
     fireEvent.click(screen.getByRole('button', { name: 'Edit Profile' }))
     fireEvent.change(screen.getByRole('textbox', { name: /Employee ID/ }), { target: { value: '' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
     expect(await screen.findByText('Enter your Employee ID.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Continue' }).disabled).toBe(true)
     expect(screen.queryByRole('heading', { name: 'Review profile changes' })).toBeNull()
   })
 })

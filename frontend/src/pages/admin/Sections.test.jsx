@@ -23,20 +23,20 @@ const section = {
 const overview = {
   section: { ...section, academic_year: '2026-2027' },
   counts: { students: 12, activities: 3, submitted: 8, expected: 36, missing: 28, late: 2, pending_review: 5 },
-  students: [{ id: 21, first_name: 'Mika', last_name: 'Reyes', student_id: 'ST-21', is_active: true }],
+  students: [{ id: 21, first_name: 'Mika', last_name: 'Reyes', student_id: '000021', is_active: true }],
   activities: [{ id: 31, title: 'Safety Activity', due_date: '2026-11-20T12:00:00Z' }],
   recent_submissions: [{ id: 41, student_name: 'Mika Reyes', activity_title: 'Safety Activity', submitted_at: '2026-11-10T12:00:00Z', status: 'submitted', score: null }],
   access_logs: [{ id: 51, student_name: 'Mika Reyes', station: 'Cabinet Station 1', status: 'success', access_time: '2026-11-10T12:00:00Z' }],
   cabinet_stations: [{ station: 'Cabinet Station 1', status: 'Available' }],
 }
-const instructor = { id: 12, role: 'instructor', first_name: 'Rae', last_name: 'Santos', instructor_id: 'INS-12', email: 'rae@example.test', is_active: true }
+const instructor = { id: 12, role: 'instructor', first_name: 'Rae', last_name: 'Santos', instructor_id: '000012', email: 'rae@example.test', is_active: true }
 
 describe('Admin Sections', () => {
   beforeEach(() => {
     api.get.mockImplementation((path, { params } = {}) => {
       if (path === '/sections/') return Promise.resolve({ data: [section] })
       if (path === '/sections/4/overview/') return Promise.resolve({ data: overview })
-      if (path === '/users/' && params?.role === 'student') return Promise.resolve({ data: [{ id: 21, first_name: 'Mika', last_name: 'Reyes', student_id: 'ST-21', section_year_level: '2nd Year', is_active: true, nfc_uid: 'SHOULD_NOT_DISPLAY' }] })
+      if (path === '/users/' && params?.role === 'student') return Promise.resolve({ data: [{ id: 21, first_name: 'Mika', last_name: 'Reyes', student_id: '000021', section_year_level: '2nd Year', is_active: true, nfc_uid: 'SHOULD_NOT_DISPLAY' }] })
       if (path === '/activities/' && params?.section === 4) return Promise.resolve({ data: [overview.activities[0]] })
       if (path === '/submissions/' && params?.section === 4) return Promise.resolve({ data: [overview.recent_submissions[0]] })
       if (path === '/access-logs/' && params?.user__section === 4) return Promise.resolve({ data: [overview.access_logs[0]] })
@@ -82,7 +82,7 @@ describe('Admin Sections', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Section Overview' })
 
     expect(await within(dialog).findByText('8')).toBeTruthy()
-    expect(within(dialog).getByText('Cabinet Station 1')).toBeTruthy()
+    expect(within(dialog).queryByText('Assigned cabinet')).toBeNull()
     await user.click(within(dialog).getByRole('tab', { name: 'Students' }))
     expect(await within(dialog).findByText('Mika Reyes')).toBeTruthy()
     await user.click(within(dialog).getByRole('tab', { name: 'Activities' }))
@@ -100,7 +100,7 @@ describe('Admin Sections', () => {
     await user.click(screen.getByRole('button', { name: 'Assign Instructor (1)' }))
 
     expect(await screen.findByText('CS-101 · Section A')).toBeTruthy()
-    expect(await screen.findByRole('option', { name: /Rae Santos.*INS-12.*rae@example.test/ })).toBeTruthy()
+    expect(await screen.findByRole('option', { name: /Rae Santos.*000012.*rae@example.test/ })).toBeTruthy()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Instructor' }), '12')
     await user.click(screen.getByRole('button', { name: 'Confirm Assignment' }))
 

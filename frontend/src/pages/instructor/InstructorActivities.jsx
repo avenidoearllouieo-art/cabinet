@@ -10,7 +10,8 @@ import ViewActivityModal from '../../components/activities/ViewActivityModal.jsx
 import DeleteActivityModal from '../../components/activities/DeleteActivityModal.jsx'
 import SearchField from '../../components/SearchField.jsx'
 import { pluralize } from '../../utils/labels.js'
-import { Plus, ClipboardList, Edit2, Trash2, Eye } from 'lucide-react'
+import { Plus, ClipboardList, Edit2, Trash2, Eye, CheckCircle2, Clock3, Send } from 'lucide-react'
+import StatCard from '../../components/StatCard.jsx'
 import { useLocation } from 'react-router-dom'
 import { fetchAllResults } from '../../services/paginatedResults.js'
 
@@ -141,6 +142,17 @@ export default function InstructorActivities() {
     return activity.section_name || sectionNamesById[String(activity.section)] || 'No section assigned'
   }
 
+  const totalActivities = activities.length
+  const publishedActivities = activities.filter((activity) => ['active', 'published'].includes(String(activity.status || '').toLowerCase())).length
+  const draftActivities = activities.filter((activity) => String(activity.status || '').toLowerCase() === 'draft').length
+  const dueTodayActivities = activities.filter((activity) => {
+    if (!activity.due_date) return false
+    const due = new Date(activity.due_date)
+    if (Number.isNaN(due.getTime())) return false
+    const key = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
+    return key(due) === key(new Date())
+  }).length
+
   const getDueStatus = (value) => {
     if (!value) return { label: 'No due date', tone: 'neutral' }
     const dueDate = new Date(value)
@@ -204,6 +216,13 @@ export default function InstructorActivities() {
         action={<button type="button" onClick={() => { setEditingActivityId(null); setSelectedActivity(null); setIsAddModalOpen(true) }} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#FFBE0B] px-4 py-2 font-semibold text-[#082B53] transition hover:bg-[#e0a800] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#082B53]"><Plus size={18} />Add Activity</button>}
       />
 
+      <div className="dashboard-stat-grid grid grid-cols-2 gap-2.5 max-[319px]:grid-cols-1 min-[1024px]:grid-cols-4 lg:gap-4">
+        <StatCard icon={<ClipboardList />} label="Total Activities" value={totalActivities} subtitle="Created by you" bgColor="bg-blue-50" textColor="text-blue-900" />
+        <StatCard icon={<CheckCircle2 />} label="Published Activities" value={publishedActivities} subtitle="Currently available" bgColor="bg-emerald-50" textColor="text-emerald-900" />
+        <StatCard icon={<Clock3 />} label="Draft Activities" value={draftActivities} subtitle="Not published" bgColor="bg-amber-50" textColor="text-amber-900" />
+        <StatCard icon={<Send />} label="Activities Due Today" value={dueTodayActivities} subtitle="In the current Manila date" bgColor="bg-violet-50" textColor="text-violet-700" />
+      </div>
+
       <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-sm">
         <div className="mb-4 flex w-full flex-col items-center justify-between gap-3 rounded-lg border border-[#dbe5f0] bg-[#f7f9fc] p-3 md:flex-row">
           <SearchField value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search activities..." ariaLabel="Search activities" className="w-full md:max-w-md" />
@@ -228,7 +247,22 @@ export default function InstructorActivities() {
             </p>
           </div>
         ) : (
-          <DataTable columns={columns} rows={filteredActivities} variant="instructor" constrainTableHeight={false} />
+          <DataTable
+            columns={columns}
+            rows={filteredActivities}
+            variant="instructor"
+            expandable
+            constrainTableHeight={false}
+            renderExpandedRow={(row) => (
+              <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                <div className="sm:col-span-2"><dt className="text-slate-500">Description</dt><dd className="mt-1 whitespace-pre-wrap font-medium text-slate-800">{row.description || 'No description provided'}</dd></div>
+                <div><dt className="text-slate-500">Assigned sections</dt><dd className="mt-1 font-medium text-slate-800">{getAssignedSections(row)}</dd></div>
+                <div><dt className="text-slate-500">Created date</dt><dd className="mt-1 font-medium text-slate-800">{formatDate(row.created_at)}</dd></div>
+                <div><dt className="text-slate-500">Due date</dt><dd className="mt-1 font-medium text-slate-800">{formatDate(row.due_date)}</dd></div>
+                <div><dt className="text-slate-500">Submission count</dt><dd className="mt-1 font-medium text-slate-800">{typeof row.submitted_students_count === 'number' ? row.submitted_students_count : 'Not recorded'}</dd></div>
+              </dl>
+            )}
+          />
         )}
       </div>
 

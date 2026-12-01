@@ -27,7 +27,7 @@
       "is_staff": false,
       "is_active": true,
       "date_joined": "2026-10-01T00:00:00Z",
-      "student_id": "TAPTRACK-TEST-001",
+      "student_id": "990001",
       "instructor_id": null,
       "email": "jordan.santos.taptrack.test@example.com",
       "role": "student",

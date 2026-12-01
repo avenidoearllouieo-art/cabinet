@@ -5,31 +5,14 @@ import UserActionDialog from './UserActionDialog.jsx'
 describe('UserActionDialog', () => {
   afterEach(cleanup)
 
-  it('requires explicit confirmation before replacing an NFC UID', () => {
-    const onConfirm = vi.fn()
-    render(
-      <UserActionDialog
-        action="assign_nfc"
-        user={{ id: 4, username: 'jordan', first_name: 'Jordan', last_name: 'Santos', nfc_uid: 'OLD-UID' }}
-        onConfirm={onConfirm}
-        onClose={() => {}}
-      />,
-    )
-
-    const input = screen.getByRole('textbox', { name: 'NFC UID' })
-    fireEvent.change(input, { target: { value: 'NEW-UID' } })
-    const saveButton = screen.getByRole('button', { name: 'Save NFC UID' })
-    expect(saveButton.disabled).toBe(true)
-    expect(onConfirm).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('checkbox'))
-    expect(saveButton.disabled).toBe(false)
-    fireEvent.click(saveButton)
-    expect(onConfirm).toHaveBeenCalledWith({ nfc_uid: 'NEW-UID' })
+  it('does not expose a manual NFC UID action', () => {
+    render(<UserActionDialog action="deactivate" user={{ id: 4, username: 'jordan', nfc_uid: 'OLD-UID' }} onClose={() => {}} />)
+    expect(screen.queryByRole('textbox', { name: 'NFC UID' })).toBeNull()
+    expect(screen.queryByText(/replace the existing UID/i)).toBeNull()
   })
 
   it('explains that admin password recovery uses the verified student flow', () => {
-    render(<UserActionDialog action="reset_password" user={{ student_id: 'STU-1', username: 'jordan' }} onClose={() => {}} />)
+    render(<UserActionDialog action="reset_password" user={{ student_id: '000001', username: 'jordan' }} onClose={() => {}} />)
     expect(screen.getByText(/verify their registered NFC card at the cabinet/i)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Open Forgot Password' })).toBeTruthy()
   })

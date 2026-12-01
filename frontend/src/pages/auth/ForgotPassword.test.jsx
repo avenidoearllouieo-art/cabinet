@@ -20,7 +20,7 @@ function renderForgotPassword() {
 }
 
 async function submitRequest(user) {
-  await user.type(screen.getByLabelText(/Student ID/), 'STU-1042')
+  await user.type(screen.getByLabelText(/Student ID/), '001042')
   await user.type(screen.getByLabelText(/Email/), 'student@example.test')
   await user.click(screen.getByRole('button', { name: 'Continue' }))
 }
@@ -37,12 +37,9 @@ describe('ForgotPassword', () => {
   })
 
   it('validates account details before starting a request', async () => {
-    const user = userEvent.setup()
     renderForgotPassword()
 
-    await user.click(screen.getByRole('button', { name: 'Continue' }))
-
-    expect(screen.getByRole('alert').textContent).toContain('Enter both your Student ID and email')
+    expect(screen.getByRole('button', { name: 'Continue' }).disabled).toBe(true)
     expect(api.post).not.toHaveBeenCalled()
   })
 
@@ -100,7 +97,7 @@ describe('ForgotPassword', () => {
     expect(screen.queryByTestId('recovery-reference')).toBeNull()
     expect(screen.queryByText('opaque-ref-7f4a')).toBeNull()
     expect(api.post).toHaveBeenNthCalledWith(1, '/auth/password-reset/request/', {
-      student_id: 'STU-1042',
+      student_id: '001042',
       email: 'student@example.test',
     })
     expect(api.post).toHaveBeenNthCalledWith(2, '/auth/password-reset/status/', { request_id: 'opaque-ref-7f4a' })
@@ -269,7 +266,7 @@ describe('ForgotPassword', () => {
       })
     renderForgotPassword()
 
-    fireEvent.change(screen.getByLabelText(/Student ID/), { target: { value: 'STU-1042' } })
+    fireEvent.change(screen.getByLabelText(/Student ID/), { target: { value: '001042' } })
     fireEvent.change(screen.getByLabelText(/Email/), { target: { value: 'student@example.test' } })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -333,7 +330,7 @@ describe('ForgotPassword', () => {
     let resolveRequest
     api.post.mockReturnValueOnce(new Promise((resolve) => { resolveRequest = resolve }))
     renderForgotPassword()
-    await user.type(screen.getByLabelText(/Student ID/), 'STU-1042')
+    await user.type(screen.getByLabelText(/Student ID/), '001042')
     await user.type(screen.getByLabelText(/Email/), 'student@example.test')
 
     const submitButton = screen.getByRole('button', { name: 'Continue' })

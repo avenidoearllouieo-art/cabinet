@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Contact, CreditCard, GraduationCap, Presentation, ShieldCheck, UserRound } from 'lucide-react'
+import { Contact, CreditCard, GraduationCap, LockKeyhole, Presentation, ShieldCheck, UserRound } from 'lucide-react'
 import api from '../../services/api.js'
+import { isNumericInstitutionalId } from '../../utils/institutionalIds.js'
 import {
   FormActions,
   FormDialog,
@@ -11,17 +12,17 @@ import {
 } from '../forms/FormPrimitives.jsx'
 import { controlClass } from '../forms/formStyles.js'
 
-const steps = ['Personal information', 'Role & academics', 'ID Card & Registration', 'Review']
+const steps = ['Personal information', 'Role & academics', 'NFC Access & Registration', 'Review']
 const roles = [
   { value: 'student', label: 'Student', description: 'Learner assigned to an academic section.', icon: GraduationCap },
   { value: 'instructor', label: 'Instructor', description: 'Teaching staff with section access.', icon: Presentation },
   { value: 'admin', label: 'Administrator', description: 'Authorized personnel responsible for system management.', icon: ShieldCheck },
 ]
-const blankForm = () => ({ student_id: '', instructor_id: '', administrator_id: '', email: '', first_name: '', last_name: '', role: 'student', section: '', assigned_sections: [], nfc_uid: '', is_active: true })
+const blankForm = () => ({ student_id: '', instructor_id: '', administrator_id: '', email: '', first_name: '', last_name: '', role: 'student', section: '', assigned_sections: [], nfc_registered: false, is_active: true })
 const sectionName = (section) => section?.section_name || section?.name || section?.title || `Section ${section?.id ?? ''}`
 const sectionId = (section) => section?.id ?? section?.section_id
 const snapshot = (form) => JSON.stringify(form)
-const fieldToStep = { first_name: 0, last_name: 0, email: 0, student_id: 1, instructor_id: 1, administrator_id: 1, section: 1, assigned_sections: 1, role: 1, nfc_uid: 2 }
+const fieldToStep = { first_name: 0, last_name: 0, email: 0, student_id: 1, instructor_id: 1, administrator_id: 1, section: 1, assigned_sections: 1, role: 1 }
 
 function safeUserFieldError(value) {
   const message = (Array.isArray(value) ? value.filter((item) => typeof item === 'string').join(' ') : typeof value === 'string' ? value : '').trim()
@@ -60,6 +61,7 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
   const initialValues = { ...blankForm(), role: initialRole === 'admin' && !canProvisionAdministrators ? 'student' : initialRole || 'student' }
   const [form, setForm] = useState(initialValues)
   const [initialForm, setInitialForm] = useState(initialValues)
+  const [registeredNfcUid, setRegisteredNfcUid] = useState('')
   const [sections, setSections] = useState([])
   const [loading, setLoading] = useState(editing && Boolean(resolvedId))
   const [loadingSections, setLoadingSections] = useState(true)
@@ -94,12 +96,13 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
       api.get(`/users/${resolvedId}/`).then((response) => {
         if (!active) return
         const data = response.data || {}
+        setRegisteredNfcUid(data.nfc_uid || '')
         const loaded = {
           student_id: data.student_id || '', instructor_id: data.instructor_id || '', administrator_id: data.administrator_id || '',
           email: data.email || '', first_name: data.first_name || '', last_name: data.last_name || '',
           role: data.role || 'student', section: sectionId(data.section) ?? data.section ?? '',
           assigned_sections: Array.isArray(data.assigned_sections) ? data.assigned_sections.map((section) => sectionId(section) ?? section).filter(Boolean) : [],
-          nfc_uid: data.nfc_uid || '', is_active: typeof data.is_active === 'boolean' ? data.is_active : true,
+          nfc_registered: typeof data.nfc_registered === 'boolean' ? data.nfc_registered : false, is_active: typeof data.is_active === 'boolean' ? data.is_active : true,
         }
         setForm(loaded)
         setInitialForm(loaded)
@@ -118,7 +121,13 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
   const update = (field) => (event) => {
     const value = event?.target ? (event.target.type === 'checkbox' ? event.target.checked : event.target.value) : event
     setForm((current) => ({ ...current, [field]: value }))
-    setErrors((current) => ({ ...current, [field]: undefined }))
+    setErrors((current) => {
+      const next = { ...current, [field]: undefined }
+      if (field === 'student_id' && value && !isNumericInstitutionalId(value)) next.student_id = 'Student ID must contain numbers only.'
+      if (field === 'instructor_id' && value && !isNumericInstitutionalId(value)) next.instructor_id = 'Instructor ID must contain numbers only.'
+      if (field === 'administrator_id' && value && !isNumericInstitutionalId(value)) next.administrator_id = 'Administrator ID must contain numbers only.'
+      return next
+    })
     setFormError('')
   }
 
@@ -142,8 +151,11 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
     }
     if (currentStep === 1) {
       if (form.role === 'student' && !form.student_id.trim()) nextErrors.student_id = 'Enter a student ID.'
+      else if (form.role === 'student' && !isNumericInstitutionalId(form.student_id)) nextErrors.student_id = 'Student ID must contain numbers only.'
       if (form.role === 'instructor' && !form.instructor_id.trim()) nextErrors.instructor_id = 'Enter an instructor ID.'
+      else if (form.role === 'instructor' && !isNumericInstitutionalId(form.instructor_id)) nextErrors.instructor_id = 'Instructor ID must contain numbers only.'
       if (form.role === 'admin' && !form.administrator_id.trim()) nextErrors.administrator_id = 'Enter an administrator ID.'
+      else if (form.role === 'admin' && !isNumericInstitutionalId(form.administrator_id)) nextErrors.administrator_id = 'Administrator ID must contain numbers only.'
       if (form.role === 'student' && !form.section) nextErrors.section = 'Choose the student’s section.'
     }
     setErrors((current) => ({ ...current, ...nextErrors }))
@@ -162,7 +174,7 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
       email: form.email, first_name: form.first_name, last_name: form.last_name,
       role: form.role, section: form.role === 'student' ? form.section || null : null,
       assigned_sections: form.role === 'instructor' ? form.assigned_sections : [],
-      nfc_uid: form.nfc_uid || null, is_active: Boolean(form.is_active),
+      is_active: Boolean(form.is_active),
     }
     if (!editing) return values
     const changed = {}
@@ -172,7 +184,7 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
           : field === 'administrator_id' ? (initialForm.role === 'admin' ? initialForm.administrator_id || null : null)
           : field === 'section' ? (initialForm.role === 'student' ? initialForm.section || null : null)
             : field === 'assigned_sections' ? (initialForm.role === 'instructor' ? initialForm.assigned_sections : [])
-              : field === 'nfc_uid' ? initialForm.nfc_uid || null : initialForm[field]
+              : initialForm[field]
       if (Array.isArray(value) ? JSON.stringify(value) !== JSON.stringify(initialValue) : value !== initialValue) changed[field] = value
     })
     return changed
@@ -232,16 +244,17 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
   const selectableRoles = roles.filter((role) => role.value !== 'admin' || canProvisionAdministrators)
   const idLabel = form.role === 'student' ? 'Student ID' : form.role === 'instructor' ? 'Instructor ID' : 'Administrator ID'
   const idValue = form.role === 'student' ? form.student_id : form.role === 'instructor' ? form.instructor_id : form.administrator_id
+  const activeIdIsValid = isNumericInstitutionalId(idValue)
   const dirty = snapshot(form) !== snapshot(initialForm)
 
   return <>
     <FormDialog
       isOpen={isOpen && (!editing || Boolean(resolvedId))}
       title={editing ? 'Edit User' : 'Add New User'}
-      description={editing ? 'Update profile details, role, and NFC access.' : 'Create a pending profile. The user sets up their login during registration.'}
+      description={editing ? 'View NFC registration information and manage account availability.' : 'Create a pending profile. NFC enrollment is completed physically at the cabinet.'}
       onClose={onClose} onSubmit={handleSubmit} dirty={dirty} busy={saving}
       stepper={<FormStepper steps={steps} currentStep={step} />}
-      actions={<FormActions onCancel={onClose} onBack={step > 0 ? () => setStep((current) => current - 1) : undefined} onNext={goNext} onFinalAction={submitFinalStep} finalButtonType="button" isLastStep={step === steps.length - 1} submitLabel={editing ? 'Save Changes' : 'Add User'} busy={saving} busyLabel={editing ? 'Saving…' : 'Creating…'} disabled={loading || (loadingSections && step === 1 && form.role === 'student')} dirty={dirty} />}
+      actions={<FormActions onCancel={onClose} onBack={step > 0 ? () => setStep((current) => current - 1) : undefined} onNext={goNext} onFinalAction={submitFinalStep} finalButtonType="button" isLastStep={step === steps.length - 1} submitLabel={editing ? 'Save Changes' : 'Add User'} busy={saving} busyLabel={editing ? 'Saving…' : 'Creating…'} disabled={loading || (loadingSections && step === 1 && form.role === 'student') || (step === 1 && !activeIdIsValid)} dirty={dirty} />}
     >
       <div className="space-y-4">
         <InlineFeedback>{formError}</InlineFeedback><InlineFeedback type="success">{successMessage}</InlineFeedback>
@@ -258,7 +271,7 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
             <fieldset><legend className="mb-2 text-sm font-semibold text-slate-700">Role <span className="text-rose-600">*</span></legend><div className="grid grid-cols-1 gap-3 md:grid-cols-3">{selectableRoles.map(({ value, label, description, icon: Icon }) => { const selected = form.role === value; return <button key={value} type="button" onClick={() => selectRole(value)} aria-pressed={selected} className={`min-h-24 rounded-xl border p-4 text-left transition focus:outline-none focus:ring-2 focus:ring-blue-900 ${selected ? 'border-[#F5B700] bg-amber-50 shadow-sm' : 'border-slate-200 bg-white hover:bg-slate-50'}`}><Icon className={`h-5 w-5 ${selected ? 'text-blue-900' : 'text-slate-500'}`} /><span className="mt-2 block text-sm font-bold text-[#0B1F3A]">{label}</span><span className="mt-1 block text-xs text-slate-500">{description}</span></button> })}</div></fieldset>
             <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
               <FormField label={idLabel} required error={errors[form.role === 'student' ? 'student_id' : form.role === 'instructor' ? 'instructor_id' : 'administrator_id']}>
-                {({ id, describedBy, invalid }) => <input id={id} value={idValue} onChange={update(form.role === 'student' ? 'student_id' : form.role === 'instructor' ? 'instructor_id' : 'administrator_id')} aria-describedby={describedBy} aria-invalid={invalid} className={controlClass(invalid)} placeholder={`Enter ${idLabel.toLowerCase()} number`} />}
+                {({ id, describedBy, invalid }) => <input id={id} type="text" inputMode="numeric" pattern="[0-9]*" value={idValue} onChange={update(form.role === 'student' ? 'student_id' : form.role === 'instructor' ? 'instructor_id' : 'administrator_id')} aria-describedby={describedBy} aria-invalid={invalid} className={controlClass(invalid)} placeholder={`Enter ${idLabel.toLowerCase()} number`} />}
               </FormField>
               {form.role === 'student' && <FormField label="Section" required error={errors.section}>{({ id, describedBy, invalid }) => <select id={id} value={form.section} onChange={update('section')} aria-describedby={describedBy} aria-invalid={invalid} className={controlClass(invalid)}><option value="">Select a section</option>{sections.map((section) => <option key={sectionId(section)} value={sectionId(section)}>{sectionName(section)}</option>)}</select>}</FormField>}
               {form.role === 'instructor' && <FormField label="Assigned sections" optional error={errors.assigned_sections} className="md:col-span-2">{({ describedBy, invalid }) => <div className={`max-h-52 overflow-y-auto rounded-xl border bg-white p-2 ${invalid ? 'border-rose-400' : 'border-slate-300'}`} aria-describedby={describedBy}>{loadingSections ? <p className="p-3 text-sm text-slate-500">Loading sections…</p> : sections.map((section) => { const id = sectionId(section); return <label key={id} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"><input type="checkbox" checked={form.assigned_sections.includes(id)} onChange={() => toggleSection(id)} className="h-5 w-5 rounded border-slate-300 text-blue-900 focus:ring-blue-900" />{sectionName(section)}</label> })}</div>}</FormField>}
@@ -266,9 +279,19 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
             {selectedSections.length > 0 && <div className="mt-4 flex flex-wrap gap-2">{selectedSections.map((section) => <button key={sectionId(section)} type="button" onClick={() => toggleSection(sectionId(section))} className="min-h-9 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-900">{sectionName(section)} ×</button>)}</div>}
           </FormSection>
         ) : step === 2 ? (
-          <FormSection icon={CreditCard} title="NFC Access & Registration" description="Assign an optional card and set account availability. Users create their own login credentials during registration.">
+          <FormSection icon={CreditCard} title="NFC Access & Registration" description="View NFC registration information and manage account availability.">
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-              <FormField label="NFC UID" optional error={errors.nfc_uid} helper="Enter the UID printed or scanned from the user’s NFC credential.">{({ id, describedBy, invalid }) => <input id={id} value={form.nfc_uid} onChange={update('nfc_uid')} placeholder="e.g., 04A1B2C3D4" aria-describedby={describedBy} aria-invalid={invalid} className={controlClass(invalid)} />}</FormField>
+              {form.nfc_registered ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+                  <div className="flex items-center gap-2 text-sm font-bold text-emerald-800"><LockKeyhole className="h-4 w-4" />NFC Card Registered <span className="rounded bg-white px-2 py-0.5 text-xs">Read-only</span></div>
+                  <p className="mt-2 break-all text-sm text-slate-700">{registeredNfcUid || 'Registered credential'}</p>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                  <p className="text-sm font-bold text-slate-700">{editing ? 'No NFC Card Assigned' : 'Pending Physical Enrollment'}</p>
+                  <p className="mt-1 text-sm text-slate-600">NFC credentials can only be assigned through authorized physical enrollment at the cabinet.</p>
+                </div>
+              )}
               <div className="flex min-h-12 items-center rounded-xl border border-slate-300 bg-white px-4"><label className="flex cursor-pointer items-center gap-3 text-sm font-semibold text-slate-700"><input type="checkbox" checked={form.is_active} onChange={update('is_active')} className="h-5 w-5 rounded border-slate-300 text-blue-900 focus:ring-blue-900" />Account is active</label></div>
             </div>
           </FormSection>
@@ -277,7 +300,7 @@ function UserFormWorkflowSession({ isOpen, userId, user, initialRole = 'student'
             <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
               <ReviewItem label="Name" value={`${form.first_name} ${form.last_name}`.trim() || 'Not provided'} changed={changedFields.has('first_name') || changedFields.has('last_name')} /><ReviewItem label="Email" value={form.email || 'Not provided'} changed={changedFields.has('email')} />
               <ReviewItem label="Role" value={roles.find((role) => role.value === form.role)?.label} changed={changedFields.has('role')} /><ReviewItem label={idLabel} value={idValue || 'Not provided'} changed={changedFields.has(form.role === 'student' ? 'student_id' : form.role === 'instructor' ? 'instructor_id' : 'administrator_id')} />
-              <ReviewItem label="NFC access" value={form.nfc_uid || 'Not assigned'} changed={changedFields.has('nfc_uid')} />
+              <ReviewItem label="NFC registration" value={form.nfc_registered ? 'NFC Card Registered — Read-only' : 'Enrollment pending — physical registration required'} changed={false} />
               <ReviewItem label="Sections" value={form.role === 'student' ? sectionName(sections.find((section) => String(sectionId(section)) === String(form.section))) : form.role === 'instructor' ? selectedSections.map(sectionName).join(', ') || 'None assigned' : 'Not applicable'} changed={changedFields.has('section') || changedFields.has('assigned_sections')} /><ReviewItem label="Registration status" value={!form.is_active ? 'Inactive' : 'Pending Registration'} changed={changedFields.has('is_active')} />
             </dl>
           </FormSection>

@@ -34,15 +34,13 @@ function formatDate(value, withTime = false) {
 }
 
 function SectionInfo({ section, stations }) {
-  const cabinet = stations.map((station) => station.station).filter(Boolean).join(', ')
-    || section.assigned_cabinet || section.cabinet_station || section.cabinet_name
+  void stations
   const details = [
     ['Section name', section.section_name],
     ['Section code', section.subject_code],
     ['Year level', section.year_level],
     ['Academic year', formatAcademicYear(section.academic_year)],
     ['Assigned instructor', section.instructor_name],
-    ...(cabinet ? [['Assigned cabinet', cabinet]] : []),
   ]
 
   return (
@@ -55,7 +53,6 @@ function SectionInfo({ section, stations }) {
             <dd className="break-words text-right font-semibold text-slate-800">{displayValue(value)}</dd>
           </div>
         ))}
-        {!cabinet && <div className="grid grid-cols-[minmax(7rem,0.8fr)_minmax(0,1.2fr)] gap-3 py-2.5 text-sm"><dt className="text-slate-500">Assigned cabinet</dt><dd className="text-right font-semibold text-slate-500">Not assigned</dd></div>}
       </dl>
     </section>
   )
@@ -97,6 +94,12 @@ function SectionOverviewModal({
   const [records, setRecords] = useState({})
   const [studentSearch, setStudentSearch] = useState('')
   const [studentSort, setStudentSort] = useState('name')
+  const [cabinetSearch, setCabinetSearch] = useState('')
+  const [cabinetStationFilter, setCabinetStationFilter] = useState('all')
+  const [cabinetTypeFilter, setCabinetTypeFilter] = useState('all')
+  const [cabinetResultFilter, setCabinetResultFilter] = useState('all')
+  const [cabinetDateFilter, setCabinetDateFilter] = useState('')
+  const [cabinetPage, setCabinetPage] = useState(1)
   const requestedTabsRef = useRef(new Set())
   const mountedRef = useRef(false)
   const sectionData = overview?.section || section || {}
@@ -104,13 +107,35 @@ function SectionOverviewModal({
   const students = records.students?.results || emptyResults
   const activities = records.activities?.results || []
   const submissions = records.submissions?.results || emptyResults
-  const accessLogs = records.cabinet?.results || []
+  const accessLogs = useMemo(() => records.cabinet?.results || [], [records.cabinet?.results])
   const stations = overview?.cabinet_stations || []
   const submissionCounts = useMemo(() => {
     const result = new Map()
     submissions.forEach((submission) => result.set(submission.activity, (result.get(submission.activity) || 0) + 1))
     return result
   }, [submissions])
+  const cabinetRows = useMemo(() => {
+    const keyword = cabinetSearch.trim().toLowerCase()
+    return accessLogs.filter((log) => {
+      const name = `${log.student_name || ''} ${log.user_name || ''} ${log.user_last_name || ''}`.trim()
+      const matchesSearch = !keyword || [name, log.student_id, log.username, log.user_name].filter(Boolean).some((value) => String(value).toLowerCase().includes(keyword))
+      const station = log.station || 'Unknown'
+      const accessType = log.access_type || 'Access Event'
+      const accessResult = String(log.access_result || log.status || 'Unknown')
+      const matchesStation = cabinetStationFilter === 'all' || station === cabinetStationFilter
+      const matchesType = cabinetTypeFilter === 'all' || accessType === cabinetTypeFilter
+      const matchesResult = cabinetResultFilter === 'all' || accessResult.toLowerCase().includes(cabinetResultFilter)
+      const matchesDate = !cabinetDateFilter || (log.access_time && new Date(log.access_time).toISOString().slice(0, 10) === cabinetDateFilter)
+      return matchesSearch && matchesStation && matchesType && matchesResult && matchesDate
+    })
+  }, [accessLogs, cabinetSearch, cabinetStationFilter, cabinetTypeFilter, cabinetResultFilter, cabinetDateFilter])
+
+  const cabinetPageSize = 10
+  const cabinetPageCount = Math.max(1, Math.ceil(cabinetRows.length / cabinetPageSize))
+  const visibleCabinetRows = cabinetRows.slice((cabinetPage - 1) * cabinetPageSize, cabinetPage * cabinetPageSize)
+  const cabinetStations = [...new Set(accessLogs.map((log) => log.station).filter(Boolean))].sort()
+  const cabinetTypes = [...new Set(accessLogs.map((log) => log.access_type || 'Access Event'))].sort()
+
   const filteredStudents = useMemo(() => {
     const keyword = studentSearch.trim().toLowerCase()
     const matching = students.filter((student) => [student.first_name, student.last_name, student.student_id, student.email, student.section_name]
@@ -265,9 +290,9 @@ function SectionOverviewModal({
 
         {activeTab === 'activities' && panel('activities', <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4"><div><h3 className="text-base font-bold text-[#082B53]">Section Activities</h3><p className="mt-1 text-sm text-slate-500">{recordState?.loaded ? pluralize(activities.length, 'activity', 'activities') : 'Loading activity records'}</p></div>{onViewActivities && <button type="button" onClick={onViewActivities} className="text-sm font-semibold text-[#1d5b91] hover:underline">Open activities</button>}</div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[780px] text-left text-sm"><thead className="bg-slate-50 text-xs font-bold uppercase text-slate-500"><tr><th className="px-4 py-3">Activity</th><th className="px-4 py-3">Type</th><th className="px-4 py-3">Due Date</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Submissions</th></tr></thead><tbody className="divide-y divide-slate-100">
+          <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs font-bold uppercase text-slate-500"><tr><th className="px-4 py-3">Activity Title</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">Created Date</th><th className="px-4 py-3">Due Date</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Submissions</th></tr></thead><tbody className="divide-y divide-slate-100">
             {recordState?.loading && <EmptyRow columns={5} message="Loading activities…" />}
-            {recordState?.loaded && activities.map((activity) => <tr key={activity.id}><td className="px-4 py-3 font-semibold text-[#082B53]">{onViewActivity ? <button type="button" onClick={() => onViewActivity(activity.id)} className="text-left hover:underline">{displayValue(activity.title)}</button> : displayValue(activity.title)}</td><td className="px-4 py-3 text-slate-600">{displayValue(activity.activity_type)}</td><td className="px-4 py-3 text-slate-600">{formatDate(activity.due_date)}</td><td className="px-4 py-3"><StatusBadge status={activity.status || 'unknown'} label={displayValue(activity.status)} /></td><td className="px-4 py-3 text-slate-600">{records.submissions?.loaded ? submissionCounts.get(activity.id) || 0 : records.submissions?.error ? 'Not available' : 'Loading…'}</td></tr>)}
+            {recordState?.loaded && activities.map((activity) => <tr key={activity.id}><td className="px-4 py-3 font-semibold text-[#082B53]">{onViewActivity ? <button type="button" onClick={() => onViewActivity(activity.id)} className="text-left hover:underline">{displayValue(activity.title)}</button> : displayValue(activity.title)}</td><td className="max-w-[260px] px-4 py-3 text-slate-600"><span className="line-clamp-2">{displayValue(activity.description)}</span></td><td className="px-4 py-3 text-slate-600">{formatDate(activity.created_at)}</td><td className="px-4 py-3 text-slate-600">{formatDate(activity.due_date)}</td><td className="px-4 py-3"><StatusBadge status={activity.status || 'unknown'} label={displayValue(activity.status)} /></td><td className="px-4 py-3 text-slate-600">{records.submissions?.loaded ? submissionCounts.get(activity.id) || 0 : records.submissions?.error ? 'Not available' : 'Loading…'}</td></tr>)}
             {recordState?.loaded && !activities.length && <EmptyRow columns={5} message="No activities are assigned to this section." />}
           </tbody></table></div>
         </section>)}
@@ -283,11 +308,26 @@ function SectionOverviewModal({
 
         {activeTab === 'cabinet' && panel('cabinet', <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4"><div><h3 className="text-base font-bold text-[#082B53]">Cabinet Access</h3><p className="mt-1 text-sm text-slate-500">{recordState?.loaded ? `${accessLogs.length} access records` : 'Loading access records'}</p></div>{onViewAccess && <button type="button" onClick={onViewAccess} className="text-sm font-semibold text-[#1d5b91] hover:underline">View access logs</button>}</div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-50 text-xs font-bold uppercase text-slate-500"><tr><th className="px-4 py-3">Student</th><th className="px-4 py-3">Date and Time</th><th className="px-4 py-3">Cabinet / Station</th><th className="px-4 py-3">Access Result</th></tr></thead><tbody className="divide-y divide-slate-100">
-            {recordState?.loading && <EmptyRow columns={4} message="Loading cabinet access…" />}
-            {recordState?.loaded && accessLogs.map((log) => <tr key={log.id}><td className="px-4 py-3 font-medium text-slate-800">{log.student_name || `${log.user_name || ''} ${log.user_last_name || ''}`.trim() || displayValue(log.student_id)}</td><td className="px-4 py-3 text-slate-600">{formatDate(log.access_time, true)}</td><td className="px-4 py-3 text-slate-700">{displayValue(log.cabinet_name || log.station)}</td><td className="px-4 py-3"><StatusBadge status={log.status || 'unknown'} label={displayValue(log.access_result || log.status)} /></td></tr>)}
-            {recordState?.loaded && !accessLogs.length && <EmptyRow columns={4} message="No cabinet access records are available for this section." />}
+          <div className="grid gap-2 border-b border-slate-200 p-4 sm:grid-cols-2 lg:grid-cols-5">
+            <input value={cabinetSearch} onChange={(event) => { setCabinetSearch(event.target.value); setCabinetPage(1) }} placeholder="Search student or ID" aria-label="Search cabinet access" className="h-10 rounded-lg border border-slate-300 px-3 text-sm" />
+            <select value={cabinetStationFilter} onChange={(event) => { setCabinetStationFilter(event.target.value); setCabinetPage(1) }} className="h-10 rounded-lg border border-slate-300 px-3 text-sm"><option value="all">All stations</option>{cabinetStations.map((station) => <option key={station} value={station}>{station}</option>)}</select>
+            <select value={cabinetTypeFilter} onChange={(event) => { setCabinetTypeFilter(event.target.value); setCabinetPage(1) }} className="h-10 rounded-lg border border-slate-300 px-3 text-sm"><option value="all">All access types</option>{cabinetTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select>
+            <select value={cabinetResultFilter} onChange={(event) => { setCabinetResultFilter(event.target.value); setCabinetPage(1) }} className="h-10 rounded-lg border border-slate-300 px-3 text-sm"><option value="all">All results</option><option value="success">Success</option><option value="failed">Failed</option></select>
+            <input type="date" value={cabinetDateFilter} onChange={(event) => { setCabinetDateFilter(event.target.value); setCabinetPage(1) }} aria-label="Cabinet access date" className="h-10 rounded-lg border border-slate-300 px-3 text-sm" />
+          </div>
+          <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-left text-sm"><thead className="bg-slate-50 text-xs font-bold uppercase text-slate-500"><tr><th className="px-4 py-3">Student</th><th className="px-4 py-3">Student ID</th><th className="px-4 py-3">Date and Time</th><th className="px-4 py-3">Station</th><th className="px-4 py-3">Access Type</th><th className="px-4 py-3">Access Result</th></tr></thead><tbody className="divide-y divide-slate-100">
+            {recordState?.loading && <EmptyRow columns={6} message="Loading cabinet access…" />}
+            {recordState?.loaded && visibleCabinetRows.map((log) => <tr key={log.id}><td className="px-4 py-3 font-medium text-slate-800">{log.student_name || `${log.user_name || ''} ${log.user_last_name || ''}`.trim() || 'Unknown student'}</td><td className="px-4 py-3 text-slate-700">{displayValue(log.student_id)}</td><td className="px-4 py-3 text-slate-600">{formatDate(log.access_time, true)}</td><td className="px-4 py-3 text-slate-700">{displayValue(log.station)}</td><td className="px-4 py-3 text-slate-700">{displayValue(log.access_type)}</td><td className="px-4 py-3"><StatusBadge status={log.status || log.access_result || 'unknown'} label={displayValue(log.access_result || log.status)} /></td></tr>)}
+            {recordState?.loaded && !visibleCabinetRows.length && <EmptyRow columns={6} message="No cabinet access records match these filters." />}
           </tbody></table></div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-sm text-slate-600">
+            <span>{cabinetRows.length} matching records</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={cabinetPage === 1} onClick={() => setCabinetPage((value) => Math.max(1, value - 1))} className="min-h-9 rounded-md border border-slate-300 px-3 disabled:opacity-40">Previous</button>
+              <span>Page {cabinetPage} of {cabinetPageCount}</span>
+              <button type="button" disabled={cabinetPage >= cabinetPageCount} onClick={() => setCabinetPage((value) => Math.min(cabinetPageCount, value + 1))} className="min-h-9 rounded-md border border-slate-300 px-3 disabled:opacity-40">Next</button>
+            </div>
+          </div>
         </section>)}
       </div>
     </Modal>

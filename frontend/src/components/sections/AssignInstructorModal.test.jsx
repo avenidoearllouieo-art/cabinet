@@ -10,9 +10,9 @@ vi.mock('../../services/api.js', () => ({
 
 const sections = [{ id: 8, section_name: 'Section A', subject_code: 'CS-101', instructor: null }]
 const instructors = [
-  { id: 14, role: 'instructor', instructor_id: 'INS-14', first_name: 'Rae', last_name: 'Santos', email: 'rae@example.test', is_active: true },
-  { id: 15, role: 'instructor', instructor_id: 'INS-15', first_name: 'Inactive', last_name: 'Instructor', is_active: false },
-  { id: 16, role: 'student', student_id: 'ST-16', first_name: 'Not', last_name: 'Instructor', is_active: true },
+  { id: 14, role: 'instructor', instructor_id: '000014', first_name: 'Rae', last_name: 'Santos', email: 'rae@example.test', is_active: true },
+    { id: 15, role: 'instructor', instructor_id: '000015', first_name: 'Inactive', last_name: 'Instructor', is_active: false },
+    { id: 16, role: 'student', student_id: '000016', first_name: 'Not', last_name: 'Instructor', is_active: true },
 ]
 
 describe('AssignInstructorModal', () => {
@@ -32,7 +32,7 @@ describe('AssignInstructorModal', () => {
     const onClose = vi.fn()
     render(<AssignInstructorModal isOpen sections={sections} onAssigned={onAssigned} onClose={onClose} />)
 
-    expect(await screen.findByRole('option', { name: /Rae Santos.*INS-14.*rae@example.test/ })).toBeTruthy()
+    expect(await screen.findByRole('option', { name: /Rae Santos.*000014.*rae@example.test/ })).toBeTruthy()
     expect(screen.queryByLabelText('Find instructor')).toBeNull()
     expect(screen.queryByRole('option', { name: /Inactive Instructor/ })).toBeNull()
     expect(screen.queryByRole('option', { name: /Not Instructor/ })).toBeNull()

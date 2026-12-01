@@ -1442,6 +1442,57 @@ class UserViewSet(viewsets.ModelViewSet):
         instructor_filters = Q(section__instructor=user) | Q(section__assigned_instructors=user)
         return User.objects.filter(filters & instructor_filters).distinct()
 
+    def _protected_administrator_target(self, target):
+        if not target or target.role != User.RoleChoices.ADMIN:
+            return False
+        actor = getattr(self.request, 'user', None)
+        if actor and target.pk == actor.pk:
+            return True
+        if target.is_superuser:
+            return True
+        if target.is_active:
+            active_admin_count = User.objects.filter(
+                role=User.RoleChoices.ADMIN,
+                is_active=True,
+            ).count()
+            if active_admin_count <= 1:
+                return True
+        return False
+
+    def _reject_protected_deactivation(self, target, data):
+        if not self._protected_administrator_target(target):
+            return None
+        requested_active = data.get('is_active')
+        if requested_active is False or str(requested_active).lower() in ('false', '0'):
+            return Response(
+                {'detail': 'Protected administrator accounts cannot be deactivated or deleted.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return None
+
+    def update(self, request, *args, **kwargs):
+        target = self.get_object()
+        rejection = self._reject_protected_deactivation(target, request.data)
+        if rejection:
+            return rejection
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        target = self.get_object()
+        rejection = self._reject_protected_deactivation(target, request.data)
+        if rejection:
+            return rejection
+        return super().partial_update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        target = self.get_object()
+        if self._protected_administrator_target(target):
+            return Response(
+                {'detail': 'Protected administrator accounts cannot be deactivated or deleted.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return super().destroy(request, *args, **kwargs)
+
     def get_queryset(self):
         user = self.request.user
         if user.role == 'admin':
@@ -3069,7 +3120,9 @@ class CabinetSessionViewSet(viewsets.ReadOnlyModelViewSet):
 
             stations.append({
                 'station': station,
-                'status': 'OCCUPIED' if session else 'AVAILABLE',
+                'status': 'OCCUPIED' if session else 'STATUS_UNKNOWN',
+                'logical_status': 'OCCUPIED' if session else 'AVAILABLE',
+                'hardware_status': 'UNVERIFIED',
                 'active_session': session_details,
             })
 
@@ -4173,6 +4226,17 @@ class PasswordRecoveryHistoryView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
 
     def get(self, request, *args, **kwargs):
+        now = timezone.now()
+        expired_requests = PasswordResetRequest.objects.filter(
+            status__in=(
+                PasswordResetRequest.StatusChoices.PENDING,
+                PasswordResetRequest.StatusChoices.VERIFIED,
+            ),
+            expires_at__lte=now,
+        )
+        for reset_request in expired_requests.iterator():
+            expire_password_recovery_request(reset_request)
+
         paginator = PageNumberPagination()
         paginator.page_size = 25
         paginator.page_size_query_param = 'page_size'
@@ -4232,7 +4296,18 @@ class PasswordRecoveryHistoryView(APIView):
                 if user:
                     name = user.get_full_name().strip() or user.username
                     section = user.section.section_name if user.section else ''
-                    identifier = user.student_id or user.username or ''
+                    if user.role == User.RoleChoices.STUDENT:
+                        identifier = user.student_id or ''
+                        identifier_label = 'Student ID'
+                    elif user.role == User.RoleChoices.INSTRUCTOR:
+                        identifier = user.instructor_id or ''
+                        identifier_label = 'Instructor ID'
+                    elif user.role == User.RoleChoices.ADMIN:
+                        identifier = user.administrator_id or str(user.pk)
+                        identifier_label = 'User ID'
+                    else:
+                        identifier = str(user.pk)
+                        identifier_label = 'User ID'
                     account_reference = f'•••{identifier[-4:]}' if identifier else '••••'
                 else:
                     name = 'Unknown account'
@@ -4253,6 +4328,9 @@ class PasswordRecoveryHistoryView(APIView):
                     'student_name': name,
                     'section': section,
                     'account_reference': account_reference,
+                    'user_role': user.role if user else 'unknown',
+                    'identifier': identifier if user else '',
+                    'identifier_label': identifier_label if user else 'Unrecognized account',
                     'requested_at': reset_request.requested_at,
                     'status': reset_request.status,
                     'nfc_verified': reset_request.nfc_uid_verified,
@@ -4311,7 +4389,18 @@ class PasswordRecoveryHistoryView(APIView):
             user = event.user or event.recovery_request.user
             if user:
                 name = user.get_full_name().strip() or user.username
-                identifier = user.student_id or user.username or ''
+                if user.role == User.RoleChoices.STUDENT:
+                    identifier = user.student_id or ''
+                    identifier_label = 'Student ID'
+                elif user.role == User.RoleChoices.INSTRUCTOR:
+                    identifier = user.instructor_id or ''
+                    identifier_label = 'Instructor ID'
+                elif user.role == User.RoleChoices.ADMIN:
+                    identifier = user.administrator_id or str(user.pk)
+                    identifier_label = 'User ID'
+                else:
+                    identifier = str(user.pk)
+                    identifier_label = 'User ID'
                 account_reference = f'•••{identifier[-4:]}' if identifier else '••••'
             else:
                 name = 'Unknown account'
@@ -4321,6 +4410,9 @@ class PasswordRecoveryHistoryView(APIView):
                 'timestamp': event.timestamp,
                 'student_name': name,
                 'account_reference': account_reference,
+                'user_role': user.role if user else 'unknown',
+                'identifier': identifier if user else '',
+                'identifier_label': identifier_label if user else 'Unrecognized account',
                 'event_type': event.event_type,
                 'outcome': event.outcome,
                 'reason_code': event.reason_code,

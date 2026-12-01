@@ -12,9 +12,9 @@ class CabinetReconciliationTests(TestCase):
     url = '/api/cabinet-sessions/recovery/'
 
     def setUp(self):
-        self.admin = User.objects.create_user(username='recovery-admin', email='recovery-admin@example.test', role='admin', administrator_id='REC-ADMIN')
-        self.student = User.objects.create_user(username='recovery-student', email='recovery-student@example.test', role='student', student_id='REC-001')
-        self.instructor = User.objects.create_user(username='recovery-instructor', email='recovery-instructor@example.test', role='instructor', instructor_id='REC-INSTR', nfc_uid='REC123')
+        self.admin = User.objects.create_user(username='recovery-admin', email='recovery-admin@example.test', role='admin', administrator_id='90000109')
+        self.student = User.objects.create_user(username='recovery-student', email='recovery-student@example.test', role='student', student_id='90000108')
+        self.instructor = User.objects.create_user(username='recovery-instructor', email='recovery-instructor@example.test', role='instructor', instructor_id='90000110', nfc_uid='REC123')
         self.session = CabinetSession.objects.create(station='Station 1', session_initiator=self.student)
         self.session.opened_by.add(self.student)
         self.attendance = CabinetSessionAttendance.objects.create(session=self.session, user=self.student)
@@ -62,7 +62,9 @@ class CabinetReconciliationTests(TestCase):
         self.assertEqual(self.client.post(self.url, self.payload(), format='json').status_code, 409)
         self.assertEqual(CabinetEvent.objects.count(), 1)
         statuses = self.client.get('/api/cabinet-sessions/station-status/').data['stations']
-        self.assertEqual([s['status'] for s in statuses], ['AVAILABLE', 'OCCUPIED'])
+        self.assertEqual([s['status'] for s in statuses], ['STATUS_UNKNOWN', 'OCCUPIED'])
+        self.assertEqual([s['logical_status'] for s in statuses], ['AVAILABLE', 'OCCUPIED'])
+        self.assertEqual([s['hardware_status'] for s in statuses], ['UNVERIFIED', 'UNVERIFIED'])
 
     def test_non_admin_and_anonymous_denied(self):
         for user in (self.student, self.instructor, None):

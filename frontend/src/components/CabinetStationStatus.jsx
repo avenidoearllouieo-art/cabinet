@@ -74,12 +74,14 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
         <ul className="grid grid-cols-1 divide-y divide-slate-100 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
           {stations.map((station) => {
             const stationStatus = loadError
-              ? 'OFFLINE'
+              ? 'STATUS UNKNOWN'
               : station.status === 'OCCUPIED'
                 ? 'OCCUPIED'
-                : station.status === 'AVAILABLE'
-                  ? 'AVAILABLE'
-                  : 'UNKNOWN'
+                : station.hardware_status === 'UNVERIFIED'
+                  ? 'STATUS UNKNOWN'
+                  : station.status === 'AVAILABLE'
+                    ? 'AVAILABLE'
+                    : 'STATUS UNKNOWN'
             const occupied = stationStatus === 'OCCUPIED'
             const available = stationStatus === 'AVAILABLE'
             const statusClass = occupied
@@ -89,7 +91,7 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
                 : 'bg-amber-50 text-amber-900'
             const session = station.active_session
             return (
-              <li key={station.station} className="min-w-0 p-3 sm:p-6">
+              <li key={station.station} className="min-h-[136px] min-w-0 p-3 sm:min-h-[176px] sm:p-6">
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="truncate font-semibold text-slate-900">{station.station}</h3>
                   <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-bold sm:gap-2 sm:px-3 sm:text-xs ${statusClass}`}>
@@ -107,8 +109,11 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
                     <p className="mt-3 text-sm text-emerald-700">Available for use</p>
                   ) : null
                 ) : available ? (
-                  <div className="mt-3"><p className="font-medium text-emerald-700">Ready for use</p><p className="text-sm text-slate-500">No active session</p></div>
-                ) : detailLevel !== 'student' && occupied && session && (
+                  <div className="mt-3"><p className="font-medium text-emerald-700">Available</p><p className="text-sm text-slate-500">No active session · Hardware status unverified</p></div>
+                ) : (
+                  <div className="mt-3"><p className="font-medium text-amber-800">Status unknown</p><p className="text-sm text-slate-500">Hardware readiness could not be verified.</p></div>
+                )}
+                {detailLevel !== 'student' && occupied && session && (
                   <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
                     <dt className="text-slate-500">{detailLevel === 'instructor' ? 'Initiator' : 'Opened by'}</dt>
                     <dd className="text-right font-medium text-slate-800">

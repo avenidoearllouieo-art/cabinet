@@ -30,6 +30,7 @@ __pycache__/
 *.sqlite3
 *.db
 backend/media/
+backend/.local_reports/
 
 # Local exports are generated from runtime data and may contain personal data.
 /excel/

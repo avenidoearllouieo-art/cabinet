@@ -25,9 +25,9 @@ describe('InstructorSections shared section modal', () => {
     api.get.mockImplementation((path, { params } = {}) => {
       if (path === '/sections/') return Promise.resolve({ data: { count: 1, next: null, results: [section] } })
       if (path === '/sections/4/overview/') return Promise.resolve({ data: overview })
-      if (path === '/users/' && params?.role === 'student') return Promise.resolve({ data: [{ id: 12, first_name: 'Student', last_name: 'One', student_id: 'STU-12', email: 'student@example.test', section_name: 'Section A', nfc_registered: true, nfc_uid: 'DO-NOT-RENDER', last_access_status: 'success', last_access_time: '2026-11-10T12:00:00Z' }] })
+      if (path === '/users/' && params?.role === 'student') return Promise.resolve({ data: [{ id: 12, first_name: 'Student', last_name: 'One', student_id: '000012', email: 'student@example.test', section_name: 'Section A', nfc_registered: true, nfc_uid: 'DO-NOT-RENDER', last_access_status: 'success', last_access_time: '2026-11-10T12:00:00Z' }] })
       if (path === '/activities/' && params?.section === 4) return Promise.resolve({ data: [{ id: 32, title: 'Safety Activity', activity_type: 'Assignment', status: 'Published', due_date: '2026-11-20T12:00:00Z' }] })
-      if (path === '/submissions/' && params?.section === 4) return Promise.resolve({ data: [{ id: 51, activity: 32, student_name: 'Student', student_last_name: 'One', student_id: 'STU-12', activity_title: 'Safety Activity', submitted_at: '2026-11-10T12:00:00Z', submission_status: 'submitted', score: null, files: [{ id: 71, filename: 'worksheet.pdf', content_type: 'application/pdf', preview_kind: 'submission' }] }] })
+      if (path === '/submissions/' && params?.section === 4) return Promise.resolve({ data: [{ id: 51, activity: 32, student_name: 'Student', student_last_name: 'One', student_id: '000012', activity_title: 'Safety Activity', submitted_at: '2026-11-10T12:00:00Z', submission_status: 'submitted', score: null, files: [{ id: 71, filename: 'worksheet.pdf', content_type: 'application/pdf', preview_kind: 'submission' }] }] })
       if (path === '/access-logs/' && params?.user__section === 4) return Promise.resolve({ data: [{ id: 61, student_name: 'Student One', station: 'Station 1', cabinet_name: 'North Cabinet', status: 'success', access_result: 'Success', access_time: '2026-11-10T12:00:00Z', nfc_uid: 'DO-NOT-RENDER' }] })
       throw new Error(`Unexpected GET ${path}`)
     })
@@ -64,7 +64,7 @@ describe('InstructorSections shared section modal', () => {
     expect(await within(dialog).findByText('Section Submissions')).toBeTruthy()
     expect(within(dialog).getByText('Attachments (1)')).toBeTruthy()
     await user.click(within(dialog).getByRole('tab', { name: 'Cabinet Access' }))
-    expect(await within(dialog).findByText('North Cabinet')).toBeTruthy()
+    expect((await within(dialog).findAllByText('Station 1')).length).toBeGreaterThan(0)
     expect(within(dialog).queryByText('DO-NOT-RENDER')).toBeNull()
 
     await user.keyboard('{Escape}')

@@ -37,13 +37,13 @@ describe('NfcRegistration', () => {
         registration_status: 'registered',
         role: 'student',
         name: 'Taylor Student',
-        student_id: 'STU-001',
+        student_id: '000001',
         nfc_registered: true,
       },
     })
 
     renderRegistration()
-    fireEvent.change(await screen.findByLabelText('ID Number'), { target: { value: 'STU-001' } })
+    fireEvent.change(await screen.findByLabelText('ID Number'), { target: { value: '000001' } })
     fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'taylor@example.edu' } })
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'taylor.student' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Student-Password-123!' } })
@@ -56,7 +56,7 @@ describe('NfcRegistration', () => {
     expect(screen.getByText('NFC Card Status').parentElement.textContent).toContain('Registered')
     expect(api.post).toHaveBeenCalledWith('/cabinet/enrollment/register/', {
       token: 'valid-enrollment-token',
-      id_number: 'STU-001',
+      id_number: '000001',
       email: 'taylor@example.edu',
       username: 'taylor.student',
       password: 'Student-Password-123!',
@@ -87,7 +87,7 @@ describe('NfcRegistration', () => {
     })
 
     renderRegistration()
-    fireEvent.change(await screen.findByLabelText('ID Number'), { target: { value: 'INVALID-ID' } })
+    fireEvent.change(await screen.findByLabelText('ID Number'), { target: { value: '12345678' } })
     fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'invalid@example.edu' } })
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'invalid.user' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Unique-Password-983!' } })
@@ -96,4 +96,15 @@ describe('NfcRegistration', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('Registration could not be completed.')
   }, 15000)
+
+  it('blocks invalid institutional IDs before submitting registration', async () => {
+    renderRegistration()
+    const idField = await screen.findByLabelText('ID Number')
+    for (const invalidId of ['INVALID-ID', ' 000001', '000001 ', '1.2', '-1', '1e2']) {
+      fireEvent.change(idField, { target: { value: invalidId } })
+      expect(await screen.findByText('User ID must contain numbers only.')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Complete Registration' }).disabled).toBe(true)
+    }
+    expect(api.post).not.toHaveBeenCalled()
+  })
 })

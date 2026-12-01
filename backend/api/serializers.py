@@ -2,12 +2,14 @@ import mimetypes
 import os
 import logging
 import secrets
+import re
 
 from django.utils import timezone
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Q
 from rest_framework import serializers
+from rest_framework.validators import UniqueValidator
 from django.core.files.uploadedfile import UploadedFile, InMemoryUploadedFile, TemporaryUploadedFile
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from botocore.exceptions import ClientError
@@ -106,6 +108,16 @@ class AssignedSectionField(serializers.PrimaryKeyRelatedField):
 
     def to_representation(self, value):
         return represent_assigned_section(value)
+
+
+class InstitutionalIDField(serializers.CharField):
+    def to_internal_value(self, data):
+        if isinstance(data, bool) or not isinstance(data, (str, int)):
+            self.fail('invalid')
+        value = str(data) if isinstance(data, int) else data
+        if value and not re.fullmatch(r'[0-9]+', value):
+            self.fail('invalid')
+        return super().to_internal_value(value)
 
 
 class SectionInstructorSerializer(serializers.ModelSerializer):
@@ -286,6 +298,9 @@ class InstructorSectionSerializer(serializers.ModelSerializer):
 
 
 class UserSerializer(serializers.ModelSerializer):
+    student_id = InstitutionalIDField(required=False, allow_null=True, allow_blank=True, max_length=50, validators=[UniqueValidator(queryset=User.objects.all())], error_messages={'invalid': 'Student ID must contain numbers only.'})
+    instructor_id = InstitutionalIDField(required=False, allow_null=True, allow_blank=True, max_length=50, validators=[UniqueValidator(queryset=User.objects.all())], error_messages={'invalid': 'Instructor ID must contain numbers only.'})
+    administrator_id = InstitutionalIDField(required=False, allow_null=True, allow_blank=True, max_length=50, validators=[UniqueValidator(queryset=User.objects.all())], error_messages={'invalid': 'Administrator ID must contain numbers only.'})
     section_name = serializers.CharField(source='section.section_name', read_only=True)
     section_program = serializers.CharField(source='section.program', read_only=True)
     section_year_level = serializers.CharField(source='section.year_level', read_only=True)
@@ -339,7 +354,7 @@ class UserSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at'
         ]
-        read_only_fields = ['created_at', 'updated_at']
+        read_only_fields = ['created_at', 'updated_at', 'nfc_uid']
         extra_kwargs = {
             'password': {'write_only': True, 'required': False},
             'username': {'required': False},
@@ -384,15 +399,48 @@ class UserSerializer(serializers.ModelSerializer):
             return 'inactive'
         return 'registered' if obj.has_usable_password() else 'pending_registration'
 
+    def _validate_institutional_id(self, field_name, value, label):
+        if value is None:
+            return value
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            raise serializers.ValidationError({field_name: f'{label} must contain numbers only.'})
+        text = str(value)
+        if not re.fullmatch(r'[0-9]+', text):
+            raise serializers.ValidationError({field_name: f'{label} must contain numbers only.'})
+        return text
+
+    def validate_student_id(self, value):
+        return self._validate_institutional_id('student_id', value, 'Student ID')
+
+    def validate_instructor_id(self, value):
+        return self._validate_institutional_id('instructor_id', value, 'Instructor ID')
+
+    def validate_administrator_id(self, value):
+        return self._validate_institutional_id('administrator_id', value, 'Administrator ID')
+
     def validate(self, attrs):
+        request = self.context.get('request')
+        incoming = getattr(self, 'initial_data', {})
+        if hasattr(incoming, '__contains__') and 'nfc_uid' in incoming:
+            raise serializers.ValidationError({
+                'nfc_uid': 'NFC UID changes must use the authorized physical NFC enrollment process.'
+            })
         role = attrs.get('role', getattr(self.instance, 'role', User.RoleChoices.STUDENT))
+        role_id_field, role_id_label = {
+            User.RoleChoices.STUDENT: ('student_id', 'Student ID'),
+            User.RoleChoices.INSTRUCTOR: ('instructor_id', 'Instructor ID'),
+            User.RoleChoices.ADMIN: ('administrator_id', 'Administrator ID'),
+        }.get(role, (None, None))
+        if role_id_field:
+            identifier = attrs.get(role_id_field, getattr(self.instance, role_id_field, None))
+            if not identifier:
+                raise serializers.ValidationError({role_id_field: f'{role_id_label} is required.'})
         assigned_sections = attrs.get('assigned_sections')
         if role != User.RoleChoices.INSTRUCTOR and assigned_sections:
             raise serializers.ValidationError({
                 'assigned_sections': 'Only instructors can be assigned to sections.'
             })
         credential_fields = {'username', 'password'}.intersection(attrs)
-        request = self.context.get('request')
         actor = getattr(request, 'user', None)
         can_provision_admin = bool(
             actor and actor.is_authenticated
@@ -529,6 +577,11 @@ class PasswordResetRequestSerializer(serializers.Serializer):
     student_id = serializers.CharField(required=True, allow_blank=False, max_length=50)
     email = serializers.EmailField(required=True)
 
+    def validate_student_id(self, value):
+        if not re.fullmatch(r'[0-9]+', value):
+            raise serializers.ValidationError('Student ID must contain numbers only.')
+        return value
+
 
 class PasswordResetNFCVerificationSerializer(serializers.Serializer):
     request_id = serializers.CharField(required=True, allow_blank=False)
@@ -559,11 +612,13 @@ class CabinetRegistrationSerializer(serializers.Serializer):
     def validate(self, attrs):
         role = attrs.get('role', User.RoleChoices.STUDENT)
         if role == User.RoleChoices.STUDENT:
-            if not attrs.get('student_id', '').strip():
-                raise serializers.ValidationError({'student_id': 'Student ID is required for student registrations.'})
+            value = attrs.get('student_id')
+            if not isinstance(value, str) or not re.fullmatch(r'[0-9]+', value.strip()):
+                raise serializers.ValidationError({'student_id': 'Student ID must contain numbers only.'})
         else:
-            if not attrs.get('instructor_id', '').strip():
-                raise serializers.ValidationError({'instructor_id': 'Instructor ID is required for instructor registrations.'})
+            value = attrs.get('instructor_id')
+            if not isinstance(value, str) or not re.fullmatch(r'[0-9]+', value.strip()):
+                raise serializers.ValidationError({'instructor_id': 'Instructor ID must contain numbers only.'})
         return attrs
 
 
@@ -627,6 +682,8 @@ class NFCEnrollmentRegistrationSerializer(serializers.Serializer):
         if not attrs['id_number'].strip():
             raise serializers.ValidationError({'id_number': 'ID number is required.'})
         attrs['id_number'] = attrs['id_number'].strip()
+        if not re.fullmatch(r'[0-9]+', attrs['id_number']):
+            raise serializers.ValidationError({'id_number': 'User ID must contain numbers only.'})
         attrs['email'] = attrs['email'].strip()
         if attrs['password'] != attrs['confirm_password']:
             raise serializers.ValidationError({'confirm_password': 'Password and confirmation do not match.'})
