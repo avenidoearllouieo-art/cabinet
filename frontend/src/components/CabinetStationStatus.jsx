@@ -73,15 +73,14 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
       {stations.length ? (
         <ul className="grid grid-cols-1 divide-y divide-slate-100 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
           {stations.map((station) => {
+            const occupancyStatus = station.logical_status ?? station.status
             const stationStatus = loadError
               ? 'STATUS UNKNOWN'
-              : station.status === 'OCCUPIED'
+              : station.status === 'OCCUPIED' || occupancyStatus === 'OCCUPIED'
                 ? 'OCCUPIED'
-                : station.hardware_status === 'UNVERIFIED'
-                  ? 'STATUS UNKNOWN'
-                  : station.status === 'AVAILABLE'
-                    ? 'AVAILABLE'
-                    : 'STATUS UNKNOWN'
+                : occupancyStatus === 'AVAILABLE'
+                  ? 'AVAILABLE'
+                  : 'STATUS UNKNOWN'
             const occupied = stationStatus === 'OCCUPIED'
             const available = stationStatus === 'AVAILABLE'
             const statusClass = occupied
@@ -101,17 +100,38 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
                 </div>
 
                 {loadError ? (
-                  <p className="mt-3 text-sm text-slate-500">Station status could not be refreshed.</p>
-                ) : compact ? (
-                  occupied ? (
-                    <p className="mt-3 text-sm text-slate-500">Occupied · {session?.participant_count || 0} participants</p>
-                  ) : available ? (
-                    <p className="mt-3 text-sm text-emerald-700">Available for use</p>
-                  ) : null
-                ) : available ? (
-                  <div className="mt-3"><p className="font-medium text-emerald-700">Available</p><p className="text-sm text-slate-500">No active session · Hardware status unverified</p></div>
+                  <p className="mt-3 text-sm text-slate-500">
+                    Station status could not be refreshed.
+                  </p>
                 ) : (
-                  <div className="mt-3"><p className="font-medium text-amber-800">Status unknown</p><p className="text-sm text-slate-500">Hardware readiness could not be verified.</p></div>
+                  <>
+                    {occupied ? (
+                      compact && (
+                        <p className="mt-3 text-sm text-slate-500">
+                          Occupied - {session?.participant_count || 0} participants
+                        </p>
+                      )
+                    ) : available ? (
+                      <p className="mt-3 font-medium text-emerald-700">
+                        No active session
+                      </p>
+                    ) : (
+                      <p className="mt-3 font-medium text-amber-800">
+                        Station availability could not be confirmed.
+                      </p>
+                    )}
+
+                    {station.hardware_status === 'UNVERIFIED' && (
+                      <div className="mt-3">
+                        <p className="font-medium text-amber-800">
+                          Hardware unverified
+                        </p>
+                        <p className="text-sm text-slate-500">
+                          Hardware readiness could not be verified.
+                        </p>
+                      </div>
+                    )}
+                  </>
                 )}
                 {detailLevel !== 'student' && occupied && session && (
                   <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">

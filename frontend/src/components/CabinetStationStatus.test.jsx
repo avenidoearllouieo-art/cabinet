@@ -31,4 +31,62 @@ describe('CabinetStationStatus', () => {
     expect(await screen.findByText('Station status is currently unavailable.')).toBeTruthy()
     expect(screen.getByText(/Offline/)).toBeTruthy()
   })
+
+  it.each(['admin', 'instructor', 'student'])(
+    'separates logical availability from hardware readiness for %s',
+    async (detailLevel) => {
+      api.get.mockResolvedValue({ data: { stations: [
+        {
+          station: 'Station 1',
+          status: 'UNKNOWN',
+          logical_status: 'AVAILABLE',
+          hardware_status: 'UNVERIFIED',
+          active_session: null,
+        },
+      ] } })
+
+      render(<CabinetStationStatus detailLevel={detailLevel} />)
+
+      expect(await screen.findByText('AVAILABLE')).toBeTruthy()
+      expect(screen.getByText('No active session')).toBeTruthy()
+      expect(screen.getByText('Hardware unverified')).toBeTruthy()
+      expect(screen.queryByText('STATUS UNKNOWN')).toBeNull()
+    }
+  )
+
+  it('preserves occupied status when hardware is unverified', async () => {
+    api.get.mockResolvedValue({ data: { stations: [
+      {
+        station: 'Station 1',
+        status: 'OCCUPIED',
+        logical_status: 'OCCUPIED',
+        hardware_status: 'UNVERIFIED',
+        active_session: { participant_count: 1 },
+      },
+    ] } })
+
+    render(<CabinetStationStatus detailLevel="admin" />)
+
+    expect(await screen.findByText('OCCUPIED')).toBeTruthy()
+    expect(screen.getByText('Hardware unverified')).toBeTruthy()
+    expect(screen.queryByText('AVAILABLE')).toBeNull()
+  })
+
+  it('does not mark genuinely unknown occupancy as available', async () => {
+    api.get.mockResolvedValue({ data: { stations: [
+      {
+        station: 'Station 1',
+        status: 'UNKNOWN',
+        logical_status: 'UNKNOWN',
+        hardware_status: 'UNVERIFIED',
+        active_session: null,
+      },
+    ] } })
+
+    render(<CabinetStationStatus detailLevel="admin" />)
+
+    expect(await screen.findByText('STATUS UNKNOWN')).toBeTruthy()
+    expect(screen.queryByText('AVAILABLE')).toBeNull()
+  })
+
 })
