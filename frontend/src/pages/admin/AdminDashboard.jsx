@@ -56,7 +56,6 @@ export default function AdminDashboard() {
   return (
     <div className="space-y-5">
       <PageHeader compact title="Operations Overview" description="Live cabinet activity and system readiness." />
-      <CabinetStationStatus detailLevel="admin" compact />
 
       {loading ? (
         <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-slate-500 shadow-sm">Loading operations dashboard…</div>
@@ -68,6 +67,8 @@ export default function AdminDashboard() {
             <SummaryCard icon={Send} title={pluralize(stats.totalSubmissions, 'Submission', 'Submissions')} value={stats.totalSubmissions} trendText="Files received" mobileTrendText="Received" iconBg="bg-violet-50" iconColor="text-violet-900" />
             <SummaryCard icon={ShieldCheck} title="Access Records" value={stats.totalAccessLogs} trendText="Recorded NFC and login events" mobileTrendText="NFC and login" iconBg="bg-amber-50" iconColor="text-amber-900" />
           </div>
+
+          <CabinetStationStatus detailLevel="admin" compact />
 
           <div className="grid gap-6">
             <section className="rounded-xl border border-slate-200 bg-white shadow-sm">

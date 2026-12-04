@@ -11,7 +11,6 @@ import EditUserModal from '../../components/users/EditUserModal.jsx'
 import ActionsMenu from '../../components/users/ActionsMenu.jsx'
 import UserDrawer from '../../components/users/UserDrawer.jsx'
 import UserAvatar from '../../components/UserAvatar.jsx'
-import UserDetailsPanel from '../../components/users/UserDetailsPanel.jsx'
 import AnchoredMenu from '../../components/users/AnchoredMenu.jsx'
 import UserActionDialog from '../../components/users/UserActionDialog.jsx'
 import SearchField from '../../components/SearchField.jsx'
@@ -428,11 +427,10 @@ export default function Users() {
             data={visibleUsers}
             loading={loading}
             showActions={false}
-            expandable
             variant="users"
             constrainTableHeight={false}
             emptyMessage={filteredUsers.length ? 'No users match your filters.' : 'No users found.'}
-            renderMobileCard={(row, { expanded, toggleExpanded }) => {
+            renderMobileCard={(row) => {
               const name = `${row.first_name || ''} ${row.last_name || ''}`.trim() || row.username || 'Unnamed user'
               return (
                 <div className="min-w-0">
@@ -452,15 +450,10 @@ export default function Users() {
                     <dt className="text-slate-500">Email</dt><dd className="min-w-0 break-all text-right text-slate-700">{row.email || '—'}</dd>
                     <dt className="text-slate-500">User ID</dt><dd className="min-w-0 break-all text-right text-slate-700">{row.student_id || row.instructor_id || row.id}</dd>
                   </dl>
-                  <button type="button" aria-expanded={expanded} aria-controls={`user-details-${getUserId(row)}`} onClick={toggleExpanded} className="ml-6 mt-2 min-h-9 text-xs font-semibold text-[#1d5b91] hover:underline">{expanded ? 'Less details' : 'More details'}</button>
-                  {expanded && <div id={`user-details-${getUserId(row)}`} className="ml-6 mt-2 border-t border-slate-100 pt-3">
-                    <UserDetailsPanel user={row} />
-                  </div>}
                   <button type="button" onClick={() => handleRowAction('view', row)} className="ml-6 mt-2 min-h-9 rounded-md border border-slate-200 px-3 text-xs font-semibold text-[#002B5B] hover:bg-slate-50">View Profile</button>
                 </div>
               )
             }}
-            renderExpandedRow={(row) => <UserDetailsPanel user={row} />}
           />
         )}
         {!loading && users.length > 0 && (

@@ -251,17 +251,7 @@ export default function InstructorActivities() {
             columns={columns}
             rows={filteredActivities}
             variant="instructor"
-            expandable
             constrainTableHeight={false}
-            renderExpandedRow={(row) => (
-              <dl className="grid gap-3 text-sm sm:grid-cols-2">
-                <div className="sm:col-span-2"><dt className="text-slate-500">Description</dt><dd className="mt-1 whitespace-pre-wrap font-medium text-slate-800">{row.description || 'No description provided'}</dd></div>
-                <div><dt className="text-slate-500">Assigned sections</dt><dd className="mt-1 font-medium text-slate-800">{getAssignedSections(row)}</dd></div>
-                <div><dt className="text-slate-500">Created date</dt><dd className="mt-1 font-medium text-slate-800">{formatDate(row.created_at)}</dd></div>
-                <div><dt className="text-slate-500">Due date</dt><dd className="mt-1 font-medium text-slate-800">{formatDate(row.due_date)}</dd></div>
-                <div><dt className="text-slate-500">Submission count</dt><dd className="mt-1 font-medium text-slate-800">{typeof row.submitted_students_count === 'number' ? row.submitted_students_count : 'Not recorded'}</dd></div>
-              </dl>
-            )}
           />
         )}
       </div>

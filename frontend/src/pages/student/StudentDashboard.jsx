@@ -120,7 +120,6 @@ export default function StudentDashboard() {
           ? `Welcome back, ${user.first_name || user.username || 'student'}. Here's a summary of your activities and cabinet access.`
           : 'Welcome back. Here is a summary of your activities and cabinet access.'}
       />
-      <CabinetStationStatus detailLevel="student" />
 
       {loading ? (
         <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-12 text-center text-[#6B7280] shadow-sm">
@@ -303,6 +302,8 @@ export default function StudentDashboard() {
               showActions={false}
             />
           </div>
+
+          <CabinetStationStatus detailLevel="student" />
         </>
       )}
     </div>

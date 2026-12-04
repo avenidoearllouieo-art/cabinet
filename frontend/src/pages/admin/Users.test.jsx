@@ -164,33 +164,14 @@ describe('Users directory', () => {
     render(<MemoryRouter><Users /></MemoryRouter>)
 
     await screen.findByText('Student Record 42')
-    const expectedDetails = [
-      ['Student ID', '000042', 'Section Blue', 'Registered', 'Registered'],
-      ['Instructor ID', '000043', 'Section Green', 'Not registered', 'Pending Registration'],
-      ['User ID', '44', 'Not assigned', 'Not applicable', 'Inactive'],
-    ]
-
-    for (const [index, [identifierLabel, identifier, section, nfcStatus, registrationStatus]] of expectedDetails.entries()) {
-      const expandButton = screen.getByRole('button', { name: `Expand row ${index + 1}` })
-      fireEvent.click(expandButton)
-      const expandedRow = expandButton.closest('tr').nextElementSibling
-
-      expect(within(expandedRow).getByText('Full name')).toBeTruthy()
-      expect(within(expandedRow).getByText(identifierLabel)).toBeTruthy()
-      expect(within(expandedRow).getByText(identifier)).toBeTruthy()
-      if (identifierLabel !== 'User ID') expect(within(expandedRow).getByText(section)).toBeTruthy()
-      expect(within(expandedRow).getByText('NFC registration status').nextElementSibling.textContent).toBe(nfcStatus)
-      if (identifierLabel === 'Student ID') expect(within(expandedRow).getByText('Registration status')).toBeTruthy()
-      if (identifierLabel === 'Student ID' && registrationStatus === 'Pending Registration') expect(within(expandedRow).getByText('Pending Registration')).toBeTruthy()
-      expect(within(expandedRow).queryByText('PRIVATE-STUDENT-UID')).toBeNull()
-
-      fireEvent.click(screen.getByRole('button', { name: `Collapse row ${index + 1}` }))
-      expect(screen.queryByText(identifierLabel)).toBeNull()
-    }
+    expect(screen.queryByRole('button', { name: /Expand row|Collapse row/ })).toBeNull()
+    expect(screen.getAllByText('Registered').length).toBeGreaterThan(0)
+    expect(screen.getByText('Pending Registration')).toBeTruthy()
+    expect(screen.getAllByText(/Inactive/).length).toBeGreaterThan(0)
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
   })
 
-  it('expands only the selected mobile user card at common phone widths', async () => {
+  it('keeps mobile user cards compact and retains the profile action at common phone widths', async () => {
     const user = directoryUser(42, 'student')
     const originalWidth = window.innerWidth
     api.get.mockResolvedValue({ data: { count: 1, next: null, results: [{ ...user, student_id: '000042', section_name: 'Section Blue', nfc_registered: true, nfc_uid: 'PRIVATE-STUDENT-UID' }] } })
@@ -200,23 +181,10 @@ describe('Users directory', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
       const view = render(<MemoryRouter><Users /></MemoryRouter>)
       const article = (await screen.findByText('Student Record 42')).closest('article')
-      const expand = within(article).getByRole('button', { name: 'More details' })
-
-      fireEvent.click(expand)
-      expect(expand.getAttribute('aria-expanded')).toBe('true')
-      expect(within(article).getByText('Full name')).toBeTruthy()
-      expect(within(article).getAllByText('000042')).toHaveLength(2)
-      expect(within(article).getByText('Section Blue')).toBeTruthy()
-      expect(within(article).getByText('Email address')).toBeTruthy()
-      expect(within(article).getByText('Account status')).toBeTruthy()
-      expect(within(article).getByText('NFC registration status').nextElementSibling.textContent).toBe('Registered')
-      expect(within(article).getByText('Registration status').nextElementSibling.textContent).toBe('Registered')
+      expect(within(article).queryByRole('button', { name: 'More details' })).toBeNull()
+      expect(within(article).getByText('000042')).toBeTruthy()
       expect(within(article).queryByText('PRIVATE-STUDENT-UID')).toBeNull()
       expect(within(article).getByRole('button', { name: 'View Profile' })).toBeTruthy()
-      expect(within(article).getByRole('button', { name: 'Less details' })).toBeTruthy()
-
-      fireEvent.click(within(article).getByRole('button', { name: 'Less details' }))
-      expect(within(article).getByRole('button', { name: 'More details' }).getAttribute('aria-expanded')).toBe('false')
       view.unmount()
       cleanup()
       api.get.mockClear()

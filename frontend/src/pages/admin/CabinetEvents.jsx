@@ -6,7 +6,6 @@ import StatusBadge from '../../components/StatusBadge'
 import DeleteCabinetEventModal from '../../components/cabinetevents/DeleteCabinetEventModal.jsx'
 import SearchField from '../../components/SearchField.jsx'
 import Modal from '../../components/Modal.jsx'
-import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
 import CabinetRecovery from './CabinetRecovery.jsx'
 import StatCard from '../../components/StatCard.jsx'
 import { Activity, CheckCircle2, Clock3, ShieldAlert } from 'lucide-react'
@@ -98,7 +97,15 @@ export default function CabinetEvents() {
   const uniqueSections = [...new Set(events.map((event) => event.section_name).filter(Boolean))].sort()
 
   const formatTimestamp = (value, fallback = 'Not recorded') => value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : fallback
-  const formatDuration = (seconds) => seconds == null ? 'Not recorded' : seconds < 60 ? `${seconds} sec` : `${Math.floor(seconds / 60)} min`
+  const formatDuration = (seconds) => {
+    if (seconds == null) return 'Not recorded'
+    const total = Math.max(0, Number(seconds) || 0)
+    const days = Math.floor(total / 86400)
+    const hours = Math.floor((total % 86400) / 3600)
+    const minutes = Math.floor((total % 3600) / 60)
+    const remainingSeconds = total % 60
+    return [days && `${days}d`, hours && `${hours}h`, minutes && `${minutes}m`, `${remainingSeconds}s`].filter(Boolean).join(' ')
+  }
   const formatParticipants = (participants) => Array.isArray(participants) && participants.length
     ? participants.map((participant) => participant.fullName).filter(Boolean).join(', ')
     : 'No participants recorded'
@@ -109,7 +116,7 @@ export default function CabinetEvents() {
     { key: 'opened_by', label: 'Opened by', className: 'w-[15%]', render: (_value, row) => row.opened_by?.length ? formatParticipants(row.opened_by) : (row.session_initiator?.fullName || 'Identity not recorded') },
     { key: 'closed_by', label: 'Closed by', className: 'w-[15%]', render: (_value, row) => row.closed_by?.length ? formatParticipants(row.closed_by) : (row.status === 'open' ? 'Not closed yet' : 'Identity not recorded') },
     { key: 'opened_at', label: 'Opening time', className: 'w-[12%]', render: (value) => formatTimestamp(value) },
-    { key: 'closed_at', label: 'Closing time', className: 'w-[12%]', render: (value, row) => formatTimestamp(value, row.status === 'open' ? 'Session still active' : 'Not recorded') },
+    { key: 'closed_at', label: 'Closing time', className: 'w-[12%]', render: (value, row) => formatTimestamp(value, row.status === 'open' ? 'Ongoing' : 'Not recorded') },
     { key: 'duration_seconds', label: 'Duration', className: 'w-[8%]', render: (value, row) => formatDuration(row.status === 'closed' && !row.closed_at ? null : value) },
     { key: 'participant_count', label: 'Participants', className: 'w-[8%]' },
     { key: 'status', label: 'Status', className: 'w-[8%]', render: (value, row) => <StatusBadge status={value === 'open' ? 'Active' : row.closed_at ? 'Completed' : 'Unknown'} label={value === 'open' ? 'Active' : row.closed_at ? 'Completed' : 'Closed (unverified)'} /> },
@@ -194,22 +201,8 @@ export default function CabinetEvents() {
           data={filteredEvents}
           loading={loading}
           showActions={false}
-          expandable
           variant="monitoring"
           emptyMessage={events.length ? 'No cabinet sessions match these filters.' : 'No cabinet sessions recorded.'}
-          renderExpandedRow={(row) => (
-            <ExpandedDetailsGrid
-              items={[
-                { label: 'Opening initiator', value: row.session_initiator?.fullName || 'Identity not recorded' },
-                { label: 'Closing initiator', value: row.closing_initiator?.fullName || (row.status === 'open' ? 'Not closed yet' : 'Identity not recorded') },
-                { label: 'Opening attendance', value: row.opening_attendance_count },
-                { label: 'Closing attendance', value: row.closing_attendance_count },
-                { label: 'Opened at', value: formatTimestamp(row.opened_at) },
-                { label: 'Closed at', value: row.closed_at ? formatTimestamp(row.closed_at) : 'Session still active' },
-                { label: 'Duration', value: formatDuration(row.duration_seconds) },
-              ]}
-            />
-          )}
         />
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm text-slate-600">{serverCount} matching sessions</span>

@@ -26,14 +26,14 @@ function getApiError(error, fallback) {
 
 function StepIndicator({ currentStep }) {
   return (
-    <div className="mb-7 flex items-center gap-2" aria-label="Password reset progress">
+    <div className="mb-7 flex items-start gap-1.5 sm:gap-2" aria-label="Password reset progress">
       {steps.map((step, index) => (
-        <div key={step} className="flex min-w-0 flex-1 items-center gap-2">
+        <div key={step} className="flex min-w-0 flex-1 items-start gap-1.5 sm:gap-2">
           <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${index <= currentStep ? 'bg-[#002B5B] text-white' : 'border border-[#cbd7e5] bg-white text-[#718096]'}`}>
             {index + 1}
           </span>
-          <span className={`hidden truncate text-xs font-semibold sm:block ${index <= currentStep ? 'text-[#002B5B]' : 'text-[#718096]'}`}>{step}</span>
-          {index < steps.length - 1 && <span className={`h-px min-w-2 flex-1 ${index < currentStep ? 'bg-[#002B5B]' : 'bg-[#dbe3ed]'}`} aria-hidden="true" />}
+          <span className={`min-w-0 break-words text-[10px] font-semibold leading-4 sm:text-xs ${index <= currentStep ? 'text-[#002B5B]' : 'text-[#718096]'}`}>{step}</span>
+          {index < steps.length - 1 && <span className={`mt-3 h-px min-w-1 flex-1 ${index < currentStep ? 'bg-[#002B5B]' : 'bg-[#dbe3ed]'}`} aria-hidden="true" />}
         </div>
       ))}
     </div>
@@ -42,7 +42,7 @@ function StepIndicator({ currentStep }) {
 
 function ResetShell({ currentStep, title, description, children }) {
   return (
-    <main className="login-shell relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-8 sm:px-6">
+    <main className="login-shell login-reset-shell relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-8 sm:px-6">
       <div className="login-grid absolute inset-0" aria-hidden="true" />
       <div className="login-wordmark-pattern" aria-hidden="true" />
       <div className="login-cabinet-mark absolute left-1/2 top-8 hidden -translate-x-1/2 md:block" aria-hidden="true">
@@ -293,7 +293,7 @@ export default function ForgotPassword() {
         <div className="space-y-5 text-center">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-700"><ShieldCheck size={32} aria-hidden="true" /></div>
           <InlineFeedback type="success">{success}</InlineFeedback>
-          <button type="button" onClick={() => navigate('/')} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC107] px-5 py-3 text-sm font-bold text-[#002B5B] shadow-[0_8px_20px_rgba(255,193,7,0.28)] transition hover:bg-[#E0A800] focus:outline-none focus:ring-2 focus:ring-[#002B5B]/20">Go to Login <ArrowRight size={16} /></button>
+          <button type="button" onClick={() => navigate('/login')} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC107] px-5 py-3 text-sm font-bold text-[#002B5B] shadow-[0_8px_20px_rgba(255,193,7,0.28)] transition hover:bg-[#E0A800] focus:outline-none focus:ring-2 focus:ring-[#002B5B]/20">Go to Login <ArrowRight size={16} /></button>
         </div>
       </ResetShell>
     )
@@ -324,7 +324,7 @@ export default function ForgotPassword() {
           <button type="submit" disabled={isSubmitting || !/^[0-9]+$/.test(studentId)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC107] px-5 py-3 text-sm font-bold text-[#002B5B] shadow-[0_8px_20px_rgba(255,193,7,0.28)] transition hover:bg-[#E0A800] focus:outline-none focus:ring-2 focus:ring-[#002B5B]/20 disabled:cursor-not-allowed disabled:opacity-70">
             {isSubmitting ? 'Starting request...' : 'Continue'} <ArrowRight size={16} />
           </button>
-          <div className="text-center"><Link to="/" className="text-sm font-semibold text-[#002B5B] hover:text-[#1E4D8C]">Return to Login</Link></div>
+          <div className="text-center"><Link to="/login" className="text-sm font-semibold text-[#002B5B] hover:text-[#1E4D8C]">Return to Login</Link></div>
         </form>
       </ResetShell>
     )

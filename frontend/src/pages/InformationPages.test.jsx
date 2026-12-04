@@ -13,7 +13,7 @@ describe('TapTrack information pages', () => {
     expect(screen.getByRole('heading', { name: 'Student tasks' })).toBeTruthy()
     expect(screen.getByText(/registered NFC card/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Administrator' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Back to Login' }).getAttribute('href')).toBe('/')
+    expect(screen.getByRole('link', { name: 'Back to Login' }).getAttribute('href')).toBe('/login')
 
     fireEvent.click(screen.getByRole('button', { name: 'Instructor' }))
     expect(screen.getByRole('heading', { name: 'Instructor tasks' })).toBeTruthy()

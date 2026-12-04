@@ -33,20 +33,23 @@ describe('Login', () => {
     vi.clearAllMocks()
   })
 
-  it('shows matching user and administrator copy with text-only navigation links', () => {
+  it('shows the TapTrack welcome, feature highlights, and login navigation', () => {
     renderLogin()
-    expect(screen.getByRole('heading', { name: 'Welcome' })).toBeTruthy()
-    expect(screen.getByText('Sign in to access your TapTrack cabinet')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Administrator Login →' }).getAttribute('href')).toBe('/admin/login')
+    expect(screen.getByRole('heading', { name: 'Welcome to TapTrack.' })).toBeTruthy()
+    expect(screen.getByText('Sign in to access your TapTrack cabinet.')).toBeTruthy()
+    expect(screen.getByText('NFC Authentication')).toBeTruthy()
+    expect(screen.getByText('Controlled Cabinet Access')).toBeTruthy()
+    expect(screen.getByText('Web-Based Monitoring')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Administrator Login' }).getAttribute('href')).toBe('/admin/login')
     expect(screen.getByRole('link', { name: 'User Guide' }).getAttribute('href')).toBe('/guide')
     expect(screen.getByRole('link', { name: 'About TapTrack' }).getAttribute('href')).toBe('/about')
 
     cleanup()
     renderLogin(true)
-    expect(screen.getByRole('heading', { name: 'Administrator Portal' })).toBeTruthy()
-    expect(screen.getByText('Sign in to manage the TapTrack system')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Welcome to TapTrack.' })).toBeTruthy()
+    expect(screen.getByText('Administrator sign in')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Log In as Administrator' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: '← Return to User Login' }).getAttribute('href')).toBe('/')
+    expect(screen.getByRole('link', { name: '← Return to User Login' }).getAttribute('href')).toBe('/login')
   })
 
   it('reports missing credentials and toggles password visibility', async () => {

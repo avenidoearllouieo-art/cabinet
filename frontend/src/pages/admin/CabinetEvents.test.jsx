@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import api from '../../services/api.js'
 import CabinetEvents from './CabinetEvents.jsx'
@@ -31,7 +31,7 @@ describe('Cabinet Sessions table', () => {
     vi.resetAllMocks()
   })
 
-  it('uses the session column layout and expands from the left control', async () => {
+  it('uses the session column layout and opens details from the Actions column', async () => {
     api.get.mockImplementation((path) => {
       if (path === '/cabinet-sessions/') return Promise.resolve({ data: { count: 1, next: null, previous: null, results: [session] } })
       if (path === '/cabinet-sessions/stats/') return Promise.resolve({ data: { active_sessions: 0, completed_sessions: 1, average_completed_duration_seconds: 900, sessions_pending_closing_attendance: 0 } })
@@ -48,10 +48,8 @@ describe('Cabinet Sessions table', () => {
       expect(screen.getByText(label)).toBeTruthy()
     }
 
-    const expand = screen.getByRole('button', { name: 'Expand row 1' })
-    fireEvent.click(expand)
+    expect(screen.queryByRole('button', { name: 'Expand row 1' })).toBeNull()
+    screen.getByRole('button', { name: 'View' }).click()
     expect(await screen.findByText('Opening initiator')).toBeTruthy()
-
-    expect(screen.getByRole('button', { name: 'View' })).toBeTruthy()
   })
 })

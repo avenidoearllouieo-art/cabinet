@@ -1,5 +1,5 @@
 const statusTones = {
-  active: 'success',
+  active: 'info',
   available: 'success',
   completed: 'success',
   graded: 'success',
@@ -10,7 +10,9 @@ const statusTones = {
   registered: 'success',
   pending: 'warning',
   scheduled: 'warning',
-  ongoing: 'warning',
+  ongoing: 'info',
+  'in progress': 'info',
+  in_progress: 'info',
   'due soon': 'warning',
   late: 'warning',
   overdue: 'danger',

@@ -12,7 +12,6 @@ import { formatAccessLogDuration } from '../../components/accesslogs/accessLogFo
 import SearchField from '../../components/SearchField.jsx'
 import { pluralize } from '../../utils/labels.js'
 import StatCard from '../../components/StatCard.jsx'
-import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
 import { Eye, Trash2, ShieldCheck, MoreHorizontal, Globe, KeyRound, Lock, LogOut, UserPlus, FileSpreadsheet, CheckCircle2, AlertCircle, CalendarDays, Users } from 'lucide-react'
 
 const formatDate = (value) => {
@@ -650,23 +649,8 @@ export default function AccessLogs() {
           data={paginatedLogs}
           loading={loading}
           showActions={false}
-          expandable
           variant="monitoring"
           emptyMessage={logs.length ? 'No access logs match your filters.' : 'No access logs available.'}
-          renderExpandedRow={(row) => (
-            <ExpandedDetailsGrid
-              items={[
-                { label: 'Event ID', value: row.id },
-                { label: 'User', value: row.student_name || row.username || row.user_name || 'Unregistered card' },
-                { label: 'Station', value: row.station || 'Station unavailable' },
-                { label: 'Access Method', value: row.access_method || 'Not recorded' },
-                { label: 'Access Type', value: getAccessTypeLabel(row) },
-                { label: 'Date and Time', value: formatDate(row.access_time) },
-                { label: 'Session Duration', value: getDurationValue(row) },
-                { label: 'Photo Status', value: row.photo_capture_status === 'success' ? 'Captured' : row.photo_capture_status === 'pending' ? 'Pending' : 'No photo available' },
-              ]}
-            />
-          )}
         />
 
         <div className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

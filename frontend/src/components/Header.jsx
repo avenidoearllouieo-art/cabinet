@@ -85,7 +85,7 @@ export default function Header({ sidebarCollapsed = false, mobileNavOpen = false
     localStorage.removeItem('access')
     localStorage.removeItem('refresh')
     localStorage.removeItem('user')
-    navigate('/')
+    navigate('/login')
   }
 
   const handleProfileClick = () => {
@@ -152,7 +152,9 @@ export default function Header({ sidebarCollapsed = false, mobileNavOpen = false
           >
             {isMobile && mobileNavOpen ? <X size={21} aria-hidden="true" /> : <Menu size={21} aria-hidden="true" />}
           </button>
-          <TapTrackLogo responsive className="shrink-0" />
+          <span className="flex shrink-0 items-center rounded-md bg-white px-2 py-1 shadow-sm">
+            <TapTrackLogo responsive className="shrink-0" />
+          </span>
           <div className="min-w-0 sm:block">
             <p className="max-w-[112px] truncate text-xs font-semibold text-white sm:max-w-none sm:text-sm">{headerText.title}</p>
             <p className="hidden text-xs text-white/75 sm:block">{headerText.subtitle}</p>

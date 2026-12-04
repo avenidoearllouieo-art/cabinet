@@ -49,7 +49,11 @@ describe('CabinetStationStatus', () => {
 
       expect(await screen.findByText('AVAILABLE')).toBeTruthy()
       expect(screen.getByText('No active session')).toBeTruthy()
-      expect(screen.getByText('Hardware unverified')).toBeTruthy()
+      if (detailLevel === 'admin') {
+        expect(screen.getByText('Hardware readiness could not be verified.')).toBeTruthy()
+      } else {
+        expect(screen.queryByText('Hardware readiness could not be verified.')).toBeNull()
+      }
       expect(screen.queryByText('STATUS UNKNOWN')).toBeNull()
     }
   )
@@ -68,7 +72,7 @@ describe('CabinetStationStatus', () => {
     render(<CabinetStationStatus detailLevel="admin" />)
 
     expect(await screen.findByText('OCCUPIED')).toBeTruthy()
-    expect(screen.getByText('Hardware unverified')).toBeTruthy()
+    expect(screen.getByText('Hardware readiness could not be verified.')).toBeTruthy()
     expect(screen.queryByText('AVAILABLE')).toBeNull()
   })
 

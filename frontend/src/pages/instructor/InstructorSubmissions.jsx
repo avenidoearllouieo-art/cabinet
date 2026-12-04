@@ -335,21 +335,8 @@ export default function InstructorSubmissions() {
               columns={columns}
               rows={filteredSubmissions}
               variant="instructor"
-              expandable
               constrainTableHeight={false}
-              renderExpandedRow={(row) => (
-                <dl className="grid gap-3 sm:grid-cols-2">
-                  <div><dt className="text-slate-500">Student ID</dt><dd className="mt-1 font-medium text-slate-800">{row.student_id || 'Not recorded'}</dd></div>
-                  <div><dt class="text-slate-500">Section</dt><dd className="mt-1 font-medium text-slate-800">{row.student_section || row.student?.section_name || 'Not recorded'}</dd></div>
-                  <div><dt className="text-slate-500">Submission timestamp</dt><dd className="mt-1 font-medium text-slate-800">{formatDate(row.submitted_at)}</dd></div>
-                  <div><dt className="text-slate-500">Activity</dt><dd className="mt-1 font-medium text-slate-800">{row.activity_title || 'Not recorded'}</dd></div>
-                  <div><dt className="text-slate-500">Grade</dt><dd className="mt-1 font-medium text-slate-800">{row.score == null ? 'Not graded' : row.score}</dd></div>
-                  <div><dt className="text-slate-500">Remarks / feedback</dt><dd className="mt-1 whitespace-pre-wrap font-medium text-slate-800">{row.feedback || row.remarks || 'No feedback recorded'}</dd></div>
-                  {row.content && <div className="sm:col-span-2"><dt className="text-slate-500">Submission content</dt><dd className="mt-1 whitespace-pre-wrap font-medium text-slate-800">{row.content}</dd></div>}
-                  {Array.isArray(row.attachments) && row.attachments.length > 0 && <div className="sm:col-span-2"><dt className="text-slate-500">Attachments</dt><dd className="mt-1 font-medium text-slate-800">{row.attachments.length} attachment{row.attachments.length === 1 ? '' : 's'} attached</dd></div>}
-                </dl>
-              )}
-              renderMobileCard={(row, { expanded, toggleExpanded }) => (
+              renderMobileCard={(row) => (
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0"><p className="break-words font-semibold text-[#102a4c]">{`${row.student_name || ''} ${row.student_last_name || ''}`.trim() || row.student_username || 'Unknown student'}</p><p className="text-xs text-slate-500">{row.student_id || 'ID unavailable'}</p></div>
@@ -358,8 +345,6 @@ export default function InstructorSubmissions() {
                   <p className="break-words text-sm text-slate-700">{row.activity_title || 'Unknown activity'}</p>
                   <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-500"><span>{formatDate(row.submitted_at)}</span><span>Score: {row.score ?? 'Pending'}</span></div>
                   <p className="text-xs text-slate-500">Section: {row.student_section || row.student?.section_name || 'Not recorded'}</p>
-                  <button type="button" aria-expanded={expanded} onClick={toggleExpanded} className="min-h-9 text-xs font-semibold text-[#1d5b91] hover:underline">{expanded ? 'Hide details' : 'More details'}</button>
-                  {expanded && <p className="whitespace-pre-wrap text-xs text-slate-700">{row.feedback || row.remarks || 'No feedback recorded'}</p>}
                   <div className="flex gap-2 border-t border-slate-100 pt-2">
                     <button type="button" onClick={() => handleViewSubmission(row)} className="instructor-table-action"><Eye size={14} />View</button>
                     <button type="button" onClick={() => handleGradeSubmission(row)} className="instructor-table-action"><CheckCircle2 size={14} />{row.score == null ? 'Grade' : 'Edit Grade'}</button>

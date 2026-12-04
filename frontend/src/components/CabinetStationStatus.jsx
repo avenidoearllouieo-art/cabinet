@@ -59,6 +59,8 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
   const checkedAtLabel = checkedAt
     ? new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(checkedAt)
     : null
+  const uniqueStations = Array.from(new Map(stations.map((station) => [station.station, station])).values())
+  const diagnostics = uniqueStations.filter((station) => station.hardware_status === 'UNVERIFIED')
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm" aria-labelledby="cabinet-station-status-title">
@@ -70,9 +72,9 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
         </span>
       </div>
 
-      {stations.length ? (
+      {uniqueStations.length ? (
         <ul className="grid grid-cols-1 divide-y divide-slate-100 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-          {stations.map((station) => {
+          {uniqueStations.map((station) => {
             const occupancyStatus = station.logical_status ?? station.status
             const stationStatus = loadError
               ? 'STATUS UNKNOWN'
@@ -90,7 +92,7 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
                 : 'bg-amber-50 text-amber-900'
             const session = station.active_session
             return (
-              <li key={station.station} className="min-h-[136px] min-w-0 p-3 sm:min-h-[176px] sm:p-6">
+              <li key={station.station} className="flex min-h-[150px] min-w-0 flex-col p-3 sm:min-h-[190px] sm:p-6">
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="truncate font-semibold text-slate-900">{station.station}</h3>
                   <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-bold sm:gap-2 sm:px-3 sm:text-xs ${statusClass}`}>
@@ -121,20 +123,10 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
                       </p>
                     )}
 
-                    {station.hardware_status === 'UNVERIFIED' && (
-                      <div className="mt-3">
-                        <p className="font-medium text-amber-800">
-                          Hardware unverified
-                        </p>
-                        <p className="text-sm text-slate-500">
-                          Hardware readiness could not be verified.
-                        </p>
-                      </div>
-                    )}
                   </>
                 )}
                 {detailLevel !== 'student' && occupied && session && (
-                  <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+                  <dl className="mt-auto grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 pt-4 text-sm">
                     <dt className="text-slate-500">{detailLevel === 'instructor' ? 'Initiator' : 'Opened by'}</dt>
                     <dd className="text-right font-medium text-slate-800">
                       {session.initiator?.restricted
@@ -142,8 +134,7 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
                         : session.initiator?.full_name || 'Identity not recorded'}
                       {session.initiator?.section ? ` · ${session.initiator.section}` : ''}
                     </dd>
-                    {Number(session.participant_count) > 0 && <><dt className="text-slate-500">Participants</dt><dd className="text-right font-medium text-slate-800">{session.participant_count}</dd></>}
-                    {Array.isArray(session.participant_previews) && session.participant_previews.length > 0 && <><dt className="text-slate-500">Participants</dt><dd className="text-right font-medium text-slate-800">{session.participant_previews.map((participant) => `${participant.full_name}${participant.section ? ` · ${participant.section}` : ''}`).join(', ')}</dd></>}
+                    {(Number(session.participant_count) > 0 || (Array.isArray(session.participant_previews) && session.participant_previews.length > 0)) && <><dt className="text-slate-500">Participants</dt><dd className="text-right font-medium text-slate-800">{Number(session.participant_count) > 0 ? `${session.participant_count}${session.participant_previews?.length ? ` · ${session.participant_previews.map((participant) => `${participant.full_name}${participant.section ? ` · ${participant.section}` : ''}`).join(', ')}` : ''}` : session.participant_previews.map((participant) => `${participant.full_name}${participant.section ? ` · ${participant.section}` : ''}`).join(', ')}</dd></>}
                     {session.neutral_message && <><dt className="text-slate-500">Scope</dt><dd className="text-right font-medium text-slate-800">{session.neutral_message}</dd></>}
                     {detailLevel === 'instructor' && Number(session.anonymous_participant_count) > 0 && <><dt className="text-slate-500">Other participants</dt><dd className="text-right font-medium text-slate-800">{session.anonymous_participant_count} anonymous</dd></>}
                     {session.opened_at && <><dt className="text-slate-500">Opened</dt><dd className="text-right font-medium text-slate-800">{formatOpenedAt(session.opened_at)}</dd></>}
@@ -163,6 +154,20 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
         <p className="px-3 py-4 text-sm text-slate-500 sm:px-6 sm:py-6">
           {loadError ? 'Station status is currently unavailable.' : loading ? 'Loading station status…' : 'No station status is configured.'}
         </p>
+      )}
+
+      {detailLevel === 'admin' && (
+        <details className="border-t border-slate-200 px-3 py-3 sm:px-6 sm:py-4">
+          <summary className="cursor-pointer text-sm font-semibold text-taptrack-navy">Hardware diagnostics</summary>
+          <div className="mt-3 space-y-2 text-sm">
+            {diagnostics.length ? diagnostics.map((station) => (
+              <div key={station.station} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+                <span className="font-semibold">{station.station}</span>
+                <span>Hardware readiness could not be verified.</span>
+              </div>
+            )) : <p className="text-slate-500">No hardware diagnostic warnings were reported.</p>}
+          </div>
+        </details>
       )}
 
       <Modal

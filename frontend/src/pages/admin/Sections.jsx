@@ -12,7 +12,7 @@ import AnchoredMenu from '../../components/users/AnchoredMenu.jsx'
 import { fetchAllResults } from '../../services/paginatedResults.js'
 import SearchField from '../../components/SearchField.jsx'
 import { pluralize } from '../../utils/labels.js'
-import { BookOpen, Edit2, Trash2, Plus, MoreHorizontal, Eye, Users, UserCog, ChevronDown, ChevronRight } from 'lucide-react'
+import { BookOpen, Edit2, Trash2, Plus, MoreHorizontal, Eye, Users, UserCog } from 'lucide-react'
 
 const academicYears = ['2026–2027', '2027–2028']
 const normalizeAcademicYear = (value) => String(value || '').replace(/-(?=\d{4}$)/, '–')
@@ -39,10 +39,6 @@ export default function Sections() {
   const [assignmentSections, setAssignmentSections] = useState([])
   const [instructorFilter, setInstructorFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
-  const [expandedSections, setExpandedSections] = useState(new Set())
-  const [sectionStudents, setSectionStudents] = useState(new Map())
-  const [loadingStudentSections, setLoadingStudentSections] = useState(new Set())
-  const [studentErrors, setStudentErrors] = useState(new Map())
 
   const fetchSections = async () => {
     try {
@@ -223,37 +219,6 @@ export default function Sections() {
     setIsAssignInstructorOpen(true)
   }
 
-  const toggleStudentList = async (section) => {
-    const sectionId = section.id
-    if (expandedSections.has(sectionId)) {
-      setExpandedSections((current) => {
-        const next = new Set(current)
-        next.delete(sectionId)
-        return next
-      })
-      return
-    }
-
-    setExpandedSections((current) => new Set(current).add(sectionId))
-    if (sectionStudents.has(sectionId) || loadingStudentSections.has(sectionId)) return
-
-    setLoadingStudentSections((current) => new Set(current).add(sectionId))
-    setStudentErrors((current) => new Map(current).set(sectionId, ''))
-    try {
-      const { results } = await fetchAllResults(api, '/users/', { role: 'student', section: sectionId })
-      setSectionStudents((current) => new Map(current).set(sectionId, results))
-    } catch (requestError) {
-      console.error('Error fetching students for section:', requestError)
-      setStudentErrors((current) => new Map(current).set(sectionId, 'Students could not be loaded.'))
-    } finally {
-      setLoadingStudentSections((current) => {
-        const next = new Set(current)
-        next.delete(sectionId)
-        return next
-      })
-    }
-  }
-
   const handleInstructorAssigned = (updatedSections) => {
     setSections((current) => current.map((section) => {
       const updated = updatedSections.find((item) => Number(item.id) === Number(section.id))
@@ -264,33 +229,6 @@ export default function Sections() {
     setAssignmentSections([])
     setToastMessage(`Instructor assigned to ${pluralize(updatedSections.length, 'section')}.`)
     window.setTimeout(() => setToastMessage(''), 4000)
-  }
-
-  const renderStudentRoster = (section) => {
-    const students = sectionStudents.get(section.id)
-    if (loadingStudentSections.has(section.id)) return <p className="p-4 text-sm text-slate-500">Loading students…</p>
-    if (studentErrors.get(section.id)) return <p role="alert" className="p-4 text-sm text-red-700">{studentErrors.get(section.id)}</p>
-    if (!students?.length) return <p className="p-4 text-sm text-slate-500">No students enrolled.</p>
-
-    return (
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs sm:text-sm">
-          <thead className="bg-[#eaf2fb] text-[#526780]">
-            <tr><th className="px-3 py-2 font-semibold">Student Name</th><th className="px-3 py-2 font-semibold">Student ID</th><th className="px-3 py-2 font-semibold">Year Level</th><th className="px-3 py-2 font-semibold">Status</th></tr>
-          </thead>
-          <tbody className="divide-y divide-[#dbe5f0] bg-white">
-            {students.map((student) => (
-              <tr key={student.id}>
-                <td className="px-3 py-2 font-medium text-[#102a4c]">{`${student.first_name || ''} ${student.last_name || ''}`.trim() || student.username || 'Unnamed student'}</td>
-                <td className="px-3 py-2 text-slate-600">{student.student_id || '—'}</td>
-                <td className="px-3 py-2 text-slate-600">{student.section_year_level || section.year_level || '—'}</td>
-                <td className="px-3 py-2"><StatusBadge status={student.is_active ? 'active' : 'inactive'} label={student.is_active ? 'Active' : 'Inactive'} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    )
   }
 
   const renderSectionActions = (section, layout) => (
@@ -376,9 +314,6 @@ export default function Sections() {
           {!loading && filteredSections.map((section) => (
             <article key={section.id} className="min-w-0 rounded-lg border border-[#dbe5f0] bg-white p-3 shadow-sm">
               <div className="flex items-start gap-2">
-                <button type="button" onClick={() => toggleStudentList(section)} aria-expanded={expandedSections.has(section.id)} aria-label={`${expandedSections.has(section.id) ? 'Hide' : 'Show'} students for ${section.section_name}`} className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#082b53] hover:bg-[#eaf2fb]">
-                  {expandedSections.has(section.id) ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
-                </button>
                 <input
                   type="checkbox"
                   checked={selectedIds.includes(section.id)}
@@ -400,7 +335,6 @@ export default function Sections() {
                 <div><dt className="text-slate-500">Activities</dt><dd className="mt-0.5 font-medium text-slate-800">{section.activity_count ?? 0}</dd></div>
                 <div><dt className="text-slate-500">Status</dt><dd className="mt-1">{getStatusBadge(section.status)}</dd></div>
               </dl>
-              {expandedSections.has(section.id) && <div className="mt-3 overflow-hidden rounded-md border border-[#dbe5f0] bg-[#f3f6fa]">{renderStudentRoster(section)}</div>}
             </article>
           ))}
         </div>
@@ -430,7 +364,6 @@ export default function Sections() {
                 <tr key={`section-${section.id}`} className="transition hover:bg-[#f8fbff]">
                   <td className="border-r border-[#dbe5f0] px-2 py-2.5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <button type="button" onClick={() => toggleStudentList(section)} aria-expanded={expandedSections.has(section.id)} aria-label={`${expandedSections.has(section.id) ? 'Hide' : 'Show'} students for ${section.section_name}`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#082b53] hover:bg-[#eaf2fb]">{expandedSections.has(section.id) ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button>
                       <input type="checkbox" checked={selectedIds.includes(section.id)} onChange={() => toggleSelection(section.id)} aria-label={`Select ${section.section_name || 'section'}`} className="h-4 w-4 shrink-0 rounded border-slate-300" />
                       <div className="min-w-0"><p className="truncate font-semibold text-[#102a4c]">{section.section_name || 'Unnamed section'}</p><p className="truncate text-xs text-slate-500">{section.subject_code || 'No code'}</p></div>
                     </div>
@@ -443,7 +376,6 @@ export default function Sections() {
                   <td className="border-r border-[#dbe5f0] px-2 py-2.5">{getStatusBadge(section.status)}</td>
                   <td className="px-2 py-2.5">{renderSectionActions(section, 'desktop')}</td>
                 </tr>,
-                expandedSections.has(section.id) && <tr key={`students-${section.id}`} className="bg-[#eef4fa]"><td colSpan={8} className="border-b border-[#dbe5f0] p-3"><div className="overflow-hidden rounded-md border border-[#dbe5f0] bg-white"><div className="border-b border-[#dbe5f0] bg-[#eaf2fb] px-3 py-2 text-xs font-semibold uppercase text-[#526780]">Enrolled Students · {section.section_name}</div>{renderStudentRoster(section)}</div></td></tr>,
               ])}
             </tbody>
           </table>

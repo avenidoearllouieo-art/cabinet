@@ -9,7 +9,6 @@ import SummaryCard from '../../components/SummaryCard'
 import DataTable from '../../components/DataTable'
 import StatusBadge from '../../components/StatusBadge'
 import Pagination from '../../components/Pagination.jsx'
-import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
 import SubmissionActionsMenu from '../../components/submissions/SubmissionActionsMenu.jsx'
 import ViewSubmissionModal from '../../components/submissions/ViewSubmissionModal.jsx'
 import { pluralize } from '../../utils/labels.js'
@@ -55,19 +54,6 @@ const resolveStatus = (submission) => {
 
   if (submission.score != null) return 'graded'
   return 'submitted'
-}
-
-const resolveInstructor = (submission) => {
-  const explicit = submission.instructor_name || submission.activity?.instructor_name || submission.activity?.assigned_instructor_name
-  if (explicit) return explicit
-
-  const assignedInstructor = submission.activity?.assigned_instructor || submission.activity?.assignedInstructor
-  if (assignedInstructor) {
-    const fullName = `${assignedInstructor.first_name || ''} ${assignedInstructor.last_name || ''}`.trim()
-    return fullName || assignedInstructor.username || assignedInstructor.email || '—'
-  }
-
-  return '—'
 }
 
 export default function Submissions() {
@@ -259,10 +245,9 @@ export default function Submissions() {
           columns={columns}
           data={filteredSubmissions}
           loading={loading}
-          expandable
           variant="admin"
           constrainTableHeight={false}
-          renderMobileCard={(row, { expanded, toggleExpanded }) => {
+          renderMobileCard={(row) => {
             const name = `${row.student_name || ''} ${row.student_last_name || ''}`.trim() || 'Unknown student'
             const status = resolveStatus(row)
             const grade = row.score != null ? `${row.score} / ${row.activity_max_score ?? row.activity?.max_score ?? '—'}` : 'Not graded'
@@ -283,23 +268,9 @@ export default function Submissions() {
                   <dt className="text-slate-500">Section</dt><dd className="break-words text-right text-slate-700">{row.student?.section_name || row.student_section || '—'}</dd>
                   <dt className="text-slate-500">Grade</dt><dd className="break-words text-right font-medium text-slate-700">{grade}</dd>
                 </dl>
-                <button type="button" aria-expanded={expanded} onClick={toggleExpanded} className="mt-2 min-h-9 text-xs font-semibold text-[#1d5b91] hover:underline">{expanded ? 'Hide details' : 'More details'}</button>
-                {expanded && <div className="mt-2 space-y-2 border-t border-slate-100 pt-2 text-xs"><p className="whitespace-pre-wrap break-words"><strong>Instructor:</strong> {resolveInstructor(row)}</p><p className="whitespace-pre-wrap break-words"><strong>Remarks:</strong> {row.remarks || '—'}</p><p className="whitespace-pre-wrap break-words"><strong>Feedback:</strong> {row.feedback || '—'}</p></div>}
               </div>
             )
           }}
-          renderExpandedRow={(row) => (
-            <ExpandedDetailsGrid
-              items={[
-                { label: 'Student ID', value: row.student?.student_id || row.student_id || 'Student ID unavailable' },
-                { label: 'Instructor', value: resolveInstructor(row) },
-                { label: 'Section', value: row.student?.section_name || row.student_section || 'No section assigned' },
-                { label: 'Submission time', value: formatDate(row.submitted_at) },
-                { label: 'Remarks', value: row.remarks || 'No remarks provided', className: 'sm:col-span-2' },
-                { label: 'Feedback', value: row.feedback || 'No feedback provided', className: 'sm:col-span-2' },
-              ]}
-            />
-          )}
           emptyMessage={query || activityIdFilter || statusFilter || submittedDate ? 'No submissions match your filters.' : 'No submissions available.'}
         />
         {!loading && pageCount > 1 && <Pagination page={page} pageCount={pageCount} onPageChange={setPage} label="Page" />}

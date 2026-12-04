@@ -161,7 +161,7 @@ export default function UserGuide() {
       </section>
 
       <p className="border-l-4 border-[#FFBE0B] bg-[#EAF2FB] px-4 py-3 text-sm leading-6 text-[#28415f]">
-        Need to sign in? <Link to="/" className="font-semibold text-[#082B53] underline underline-offset-2">Return to the TapTrack login page.</Link>
+        Need to sign in? <Link to="/login" className="font-semibold text-[#082B53] underline underline-offset-2">Return to the TapTrack login page.</Link>
       </p>
     </InfoPageLayout>
   )

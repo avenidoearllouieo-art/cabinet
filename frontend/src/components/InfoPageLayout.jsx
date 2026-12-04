@@ -11,7 +11,7 @@ export default function InfoPageLayout({ eyebrow, title, description, children }
             <TapTrackLogo className="h-9 max-w-[170px] object-contain" />
             <span className="sr-only">TapTrack</span>
           </Link>
-          <Link to="/" className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-semibold text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FFBE0B]">
+          <Link to="/login" className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-semibold text-white/90 transition hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FFBE0B]">
             <ArrowLeft size={16} aria-hidden="true" />
             <span>Back to Login</span>
           </Link>
@@ -28,7 +28,7 @@ export default function InfoPageLayout({ eyebrow, title, description, children }
       <footer className="border-t border-[#dbe5f0] bg-white">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-5 text-xs text-[#64748b] sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <span>TapTrack · NFC-enabled cabinet and coursework management</span>
-          <Link to="/" className="font-semibold text-[#082B53] hover:underline">Sign in to TapTrack</Link>
+          <Link to="/login" className="font-semibold text-[#082B53] hover:underline">Sign in to TapTrack</Link>
         </div>
       </footer>
     </div>

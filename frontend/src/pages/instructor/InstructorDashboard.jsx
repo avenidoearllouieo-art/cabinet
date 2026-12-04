@@ -201,7 +201,6 @@ export default function InstructorDashboard() {
   return (
     <div className="space-y-5">
       <PageHeader compact title="Instructor Dashboard" description={dashboardDescription} />
-      <CabinetStationStatus detailLevel="instructor" />
 
       {loadError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{loadError}<button type="button" onClick={fetchDashboardData} className="ml-3 font-semibold underline">Retry</button></div>}
       {loading ? (
@@ -265,6 +264,8 @@ export default function InstructorDashboard() {
               <h2 className="text-lg font-semibold text-[#102a4c]">Recent Submissions</h2>
               <DataTable columns={recentSubmissionColumns} rows={recentSubmissions} variant="instructor" showActions={false} emptyMessage="No submissions yet." />
             </section>
+
+            <CabinetStationStatus detailLevel="instructor" />
 
             <nav className="flex flex-wrap gap-x-6 gap-y-2 border-t border-[#dbe5f0] pt-4" aria-label="Instructor management pages">
               <a href="/instructor/sections" className="text-sm font-semibold text-[#002b5b] hover:text-[#1d5b91]">View Sections</a>

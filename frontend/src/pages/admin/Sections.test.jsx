@@ -112,14 +112,16 @@ describe('Admin Sections', () => {
     expect(screen.getAllByText('Rae Santos').length).toBeGreaterThan(0)
   })
 
-  it('loads only the selected section roster and omits NFC identifiers', async () => {
+  it('removes inline roster expansion while retaining Section Overview details', async () => {
     const user = userEvent.setup()
     render(<MemoryRouter><Sections /></MemoryRouter>)
 
-    await user.click((await screen.findAllByRole('button', { name: 'Show students for Section A' }))[0])
-
-    expect(await screen.findAllByText('Mika Reyes')).toHaveLength(2)
-    expect(api.get).toHaveBeenCalledWith('/users/', { params: { role: 'student', section: 4, page: 1 } })
+    expect(screen.queryByRole('button', { name: 'Show students for Section A' })).toBeNull()
+    await user.click((await screen.findAllByRole('button', { name: 'Open actions for Section A' }))[0])
+    await user.click((await screen.findAllByRole('menuitem', { name: 'View Details' }))[0])
+    const dialog = await screen.findByRole('dialog', { name: 'Section Overview' })
+    await user.click(within(dialog).getByRole('tab', { name: 'Students' }))
+    expect(await within(dialog).findByText('Mika Reyes')).toBeTruthy()
     expect(screen.queryByText('SHOULD_NOT_DISPLAY')).toBeNull()
   })
 

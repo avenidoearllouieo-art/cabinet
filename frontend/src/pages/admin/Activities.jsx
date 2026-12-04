@@ -12,7 +12,6 @@ import { fetchAllResults } from '../../services/paginatedResults.js'
 import Pagination from '../../components/Pagination.jsx'
 import SearchField from '../../components/SearchField.jsx'
 import { pluralize } from '../../utils/labels.js'
-import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
 import { ClipboardList, CalendarDays, CalendarCheck, XCircle, SlidersHorizontal } from 'lucide-react'
 
 const formatDate = (value) => {
@@ -320,10 +319,9 @@ export default function Activities() {
             columns={columns}
             data={visibleActivities}
             showActions={false}
-            expandable
             variant="admin"
             constrainTableHeight={false}
-            renderMobileCard={(row, { expanded, toggleExpanded }) => {
+            renderMobileCard={(row) => {
               const sections = getActivitySectionNames(row)
               const submitted = getSubmittedStudentCount(row)
               const assigned = Number(row.assigned_student_count)
@@ -345,22 +343,9 @@ export default function Activities() {
                     <dt className="text-slate-500">Submissions</dt><dd className="text-right font-medium text-slate-700">{submitted}{assigned > 0 ? ` / ${assigned}` : ''}</dd>
                   </dl>
                   {progress !== null && <div className="mt-2"><div className="h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-[#FFC107]" style={{ width: `${progress}%` }} /></div><p className="mt-1 text-right text-[10px] text-slate-500">{progress}% submitted</p></div>}
-                  <button type="button" aria-expanded={expanded} onClick={toggleExpanded} className="mt-2 min-h-9 text-xs font-semibold text-[#1d5b91] hover:underline">{expanded ? 'Hide details' : 'More details'}</button>
-                  {expanded && <div className="mt-2 grid gap-2 border-t border-slate-100 pt-2 text-xs sm:grid-cols-2"><p className="whitespace-pre-wrap break-words sm:col-span-2"><strong>Description:</strong> {row.description || 'No description provided'}</p><p><strong>Created:</strong> {formatDate(row.created_at)}</p><p><strong>Due date:</strong> {formatDate(row.due_date)}</p></div>}
                 </div>
               )
             }}
-            renderExpandedRow={(row) => (
-              <ExpandedDetailsGrid
-                items={[
-                  { label: 'Assigned Instructor', value: row.assigned_instructor_name || row.instructor_name || `${row.created_by_name || ''} ${row.created_by_last_name || ''}`.trim() || 'No instructor assigned' },
-                  { label: 'Assigned Sections', value: getActivitySectionNames(row).join(', ') || 'No section assigned' },
-                  { label: 'Deadline', value: formatDate(row.due_date) },
-                  { label: 'Description', value: row.description || 'No description provided', className: 'sm:col-span-2 lg:col-span-2' },
-                  { label: 'Submission Progress', value: `${getSubmittedStudentCount(row)}${Number(row.assigned_student_count) > 0 ? ` of ${Number(row.assigned_student_count)} submitted` : ' submitted'}` },
-                ]}
-              />
-            )}
             emptyMessage={activities.length ? 'No activities match your filters.' : 'No activities available.'}
           />
         )}

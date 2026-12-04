@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react'
+import { Activity, Eye, EyeOff, LockKeyhole, Radio, ShieldCheck, UserRound } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import api from '../../services/api.js'
 import TapTrackLogo from '../../components/TapTrackLogo.jsx'
@@ -79,55 +79,77 @@ export default function Login({ administratorOnly = false }) {
   }
 
   return (
-    <main className="login-shell relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-6 sm:px-6 sm:py-8">
-      <div className="login-grid absolute inset-0" aria-hidden="true" />
-      <div className="login-wordmark-pattern" aria-hidden="true" />
-      <div className="login-cabinet-mark absolute left-1/2 top-8 hidden -translate-x-1/2 md:block" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-      </div>
+    <main className="login-shell">
+      <section className="login-brand-panel" aria-label="About TapTrack">
+        <div className="login-brand-inner">
+          <div className="login-brand-copy">
+            <div className="login-logo-plate">
+              <TapTrackLogo className="login-wordmark" />
+            </div>
+            <p className="login-eyebrow">CABINET ACCESS PLATFORM</p>
+            <h2>Access, accounted for.</h2>
+            <p className="login-brand-description">
+              A connected cabinet experience built around clear identity, controlled access, and accountable records.
+            </p>
+          </div>
 
-      <section className="login-card relative z-10 w-full max-w-[430px] rounded-[22px] bg-white px-5 py-6 shadow-[0_22px_70px_rgba(0,43,91,0.14)] sm:px-9 sm:py-8">
-        <div className="mb-6 text-center">
-          <TapTrackLogo compact className="login-logo mx-auto mb-4 h-16 w-16 sm:h-[4.5rem] sm:w-[4.5rem]" />
-          <h1 className="text-2xl font-bold tracking-tight text-[#002B5B]">
-            {administratorOnly ? 'Administrator Portal' : 'Welcome'}
-          </h1>
-          <p className="mx-auto mt-2 max-w-[300px] text-sm leading-5 text-[#5C6F84]">
-            {administratorOnly
-              ? 'Sign in to manage the TapTrack system'
-              : 'Sign in to access your TapTrack cabinet'}
-          </p>
-        </div>
-
-        <form className="space-y-4" onSubmit={handleSubmit} noValidate aria-busy={isSubmitting}>
-          <FormField label="Username" required>
-            {({ id }) => (
-              <div className="login-field flex min-h-12 items-center gap-3 rounded-xl border border-[#dbe3ed] bg-white px-4 py-2.5 transition duration-200 ease-out focus-within:border-[#F3CA4D] focus-within:shadow-[0_0_0_3px_rgba(255,193,7,0.12)]">
-                <UserRound size={18} className="shrink-0 text-[#8291a5]" aria-hidden="true" />
-                <input
-                  id={id}
-                  type="text"
-                  value={username}
-                  onChange={(event) => {
-                    setUsername(event.target.value)
-                    setError('')
-                  }}
-                  className="min-w-0 flex-1 bg-transparent text-sm text-[#14243a] outline-none placeholder:text-[#9aa8b8]"
-                  placeholder="Enter your assigned username"
-                  autoComplete="username"
-                  required
-                />
+          <div className="login-cabinet-illustration" role="img" aria-label="Illustration of an automated roll-up cabinet with an NFC reader">
+            <div className="cabinet-art-top" />
+            <div className="cabinet-art-body">
+              <div className="cabinet-art-opening">
+                <div className="cabinet-art-shutter" />
+                <div className="cabinet-art-reader"><span /></div>
               </div>
-            )}
-          </FormField>
+              <div className="cabinet-art-base" />
+            </div>
+            <div className="cabinet-art-feet"><span /><span /></div>
+            <div className="cabinet-art-signal"><i /><i /><i /></div>
+          </div>
 
-          <div className="space-y-2">
+          <ul className="login-feature-list">
+            <li><Radio aria-hidden="true" /><span>NFC Authentication</span></li>
+            <li><ShieldCheck aria-hidden="true" /><span>Controlled Cabinet Access</span></li>
+            <li><Activity aria-hidden="true" /><span>Web-Based Monitoring</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section className="login-form-panel" aria-labelledby="login-heading">
+        <div className="login-form-wrap">
+          <header className="login-form-header">
+            <p className="login-form-eyebrow">TAPTRACK PORTAL</p>
+            <h1 id="login-heading">Welcome to TapTrack.</h1>
+            <p>{administratorOnly ? 'Administrator sign in' : 'Sign in to access your TapTrack cabinet.'}</p>
+          </header>
+
+          <form className="login-form" onSubmit={handleSubmit} noValidate aria-busy={isSubmitting}>
+            <FormField label="Username" required>
+              {({ id }) => (
+                <div className="login-field">
+                  <UserRound aria-hidden="true" />
+                  <input
+                    id={id}
+                    type="text"
+                    value={username}
+                    onChange={(event) => {
+                      setUsername(event.target.value)
+                      setError('')
+                    }}
+                    className="login-input"
+                    placeholder="Enter your assigned username"
+                    autoComplete="username"
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? 'login-error' : undefined}
+                    required
+                  />
+                </div>
+              )}
+            </FormField>
+
             <FormField label="Password" required>
               {({ id }) => (
-                <div className="login-field flex min-h-12 items-center gap-3 rounded-xl border border-[#dbe3ed] bg-white px-4 py-1 transition duration-200 ease-out focus-within:border-[#F3CA4D] focus-within:shadow-[0_0_0_3px_rgba(255,193,7,0.12)]">
-                  <LockKeyhole size={18} className="shrink-0 text-[#8291a5]" aria-hidden="true" />
+                <div className="login-field">
+                  <LockKeyhole aria-hidden="true" />
                   <input
                     id={id}
                     type={showPassword ? 'text' : 'password'}
@@ -136,74 +158,63 @@ export default function Login({ administratorOnly = false }) {
                       setPassword(event.target.value)
                       setError('')
                     }}
-                    className="min-w-0 flex-1 bg-transparent text-sm text-[#14243a] outline-none placeholder:text-[#9aa8b8]"
+                    className="login-input"
                     placeholder="Enter your password"
                     autoComplete="current-password"
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? 'login-error' : undefined}
                     required
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((visible) => !visible)}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#8291a5] transition hover:bg-[#EEF4FA] hover:text-[#002B5B] focus:outline-none focus:ring-2 focus:ring-[#FFC107]/60"
+                    className="login-password-toggle"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
-                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
                   </button>
                 </div>
               )}
             </FormField>
 
-            <div className="flex justify-end">
-              <Link to="/forgot-password" className="text-xs font-medium text-[#607087] transition hover:text-[#002B5B] active:text-[#1E4D8C] focus-visible:outline-none focus-visible:underline focus-visible:underline-offset-4">
-                Forgot password?
-              </Link>
+            <div className="login-forgot-row">
+              <Link to="/forgot-password" className="login-text-link">Forgot password?</Link>
             </div>
-          </div>
 
-          <InlineFeedback role="alert">{error}</InlineFeedback>
+            <div id="login-error" className="login-feedback">
+              <InlineFeedback>{error}</InlineFeedback>
+            </div>
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="mt-1 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC107] px-5 py-3 text-sm font-bold text-[#002B5B] shadow-[0_8px_20px_rgba(255,193,7,0.28)] transition hover:bg-[#E0A800] active:translate-y-px active:bg-[#D99F00] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#002B5B]/30 disabled:cursor-not-allowed disabled:opacity-70"
-          >
-            {isSubmitting ? (
-              <>
-                <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#002B5B]/25 border-t-[#002B5B]" aria-hidden="true" />
-                <span>Logging in...</span>
-              </>
-            ) : (
-              administratorOnly ? 'Log In as Administrator' : 'Log In'
-            )}
-          </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="login-submit"
+            >
+              {isSubmitting ? (
+                <>
+                  <span className="login-spinner" aria-hidden="true" />
+                  <span>Logging in...</span>
+                </>
+              ) : (
+                administratorOnly ? 'Log In as Administrator' : 'Log In'
+              )}
+            </button>
 
-          <div className="pt-0 text-center">
             {administratorOnly ? (
-              <Link
-                to="/"
-                className="inline-flex min-h-8 items-center justify-center text-sm font-semibold text-[#002B5B] transition hover:text-[#1E4D8C] active:text-[#163C70] focus-visible:outline-2 focus-visible:outline-[#F3CA4D] focus-visible:outline-offset-2 focus-visible:underline focus-visible:underline-offset-4"
-              >
-                <span>← Return to User Login</span>
-              </Link>
+              <Link to="/login" className="login-admin-link">← Return to User Login</Link>
             ) : (
-              <Link
-                to="/admin/login"
-                className="inline-flex min-h-8 items-center justify-center text-sm font-semibold text-[#002B5B] transition hover:text-[#1E4D8C] active:text-[#163C70] focus-visible:outline-2 focus-visible:outline-[#F3CA4D] focus-visible:outline-offset-2 focus-visible:underline focus-visible:underline-offset-4"
-              >
-                <span>Administrator Login →</span>
-              </Link>
+              <Link to="/admin/login" className="login-admin-link">Administrator Login</Link>
             )}
-          </div>
-        </form>
+          </form>
 
-        <nav aria-label="TapTrack information" className="mt-3 flex items-center justify-center gap-3 text-xs font-medium text-[#607087]">
-          <Link to="/guide" className="min-h-8 inline-flex items-center hover:text-[#002B5B] hover:underline">User Guide</Link>
-          <span aria-hidden="true" className="text-[#b8c5d4]">|</span>
-          <Link to="/about" className="min-h-8 inline-flex items-center hover:text-[#002B5B] hover:underline">About TapTrack</Link>
-        </nav>
-
-        <div className="mt-4 border-t border-[#E7EDF5] pt-3 text-center text-[11px] text-[#8A9BB0]">
-          © 2026 TapTrack
+          <footer className="login-footer">
+            <nav aria-label="TapTrack information">
+              <Link to="/guide" className="login-text-link">User Guide</Link>
+              <span aria-hidden="true">·</span>
+              <Link to="/about" className="login-text-link">About TapTrack</Link>
+            </nav>
+            <p>© 2026 TapTrack</p>
+          </footer>
         </div>
       </section>
     </main>

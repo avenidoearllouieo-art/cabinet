@@ -6,7 +6,6 @@ import PageHeader from '../../components/PageHeader'
 import Modal from '../../components/Modal.jsx'
 import StatCard from '../../components/StatCard.jsx'
 import { CheckCircle2, Clock3, KeyRound, ShieldAlert } from 'lucide-react'
-import ExpandedDetailsGrid from '../../components/ExpandedDetailsGrid.jsx'
 
 const formatDate = (value) => {
   if (!value) return 'No date recorded'
@@ -177,30 +176,6 @@ export default function PasswordRecoveryHistory() {
         data={history.results}
         loading={loading}
         showActions={false}
-        expandable
-        renderExpandedRow={(row) => (
-          <ExpandedDetailsGrid
-            items={view === 'requests' ? [
-              { label: 'Student', value: row.student_name || 'Unknown account' },
-              { label: row.identifier_label || 'User ID', value: row.identifier_label === 'Unrecognized account' ? 'Unrecognized account' : (row.identifier || row.account_reference || 'Not recorded') },
-              { label: 'Requested at', value: formatDate(row.requested_at) },
-              { label: 'Latest verification', value: row.nfc_verified ? 'NFC verified' : 'Not verified' },
-              { label: 'Verification attempts', value: Number(row.nfc_verification_attempt_count || 0) },
-              { label: 'Expiration', value: row.expires_at ? formatDate(row.expires_at) : 'No expiration recorded' },
-              { label: 'Status', value: ({ pending: 'Pending Verification', verified: 'Verified – Awaiting Reset', used: 'Completed', expired: 'Expired', cancelled: 'Cancelled' }[row.status] || formatLabel(row.status)) },
-              { label: 'Completion', value: row.completed_at ? formatDate(row.completed_at) : 'Not completed yet' },
-            ] : [
-              { label: 'Event', value: formatLabel(row.event_type) },
-              { label: 'Outcome', value: formatLabel(row.outcome) },
-              { label: 'Recorded by', value: formatLabel(row.actor_type) },
-              { label: 'Reason', value: row.reason_code ? formatLabel(row.reason_code) : 'No reason recorded' },
-              { label: 'Request status', value: formatLabel(row.request_status) },
-              { label: 'Student', value: row.student_name || 'Unknown account' },
-              { label: row.identifier_label || 'User ID', value: row.identifier_label === 'Unrecognized account' ? 'Unrecognized account' : (row.identifier || row.account_reference || 'Not recorded') },
-              { label: 'Timestamp', value: formatDate(row.timestamp) },
-            ]}
-          />
-        )}
         variant="monitoring"
         emptyMessage={view === 'requests' ? 'No password-recovery requests have been recorded.' : 'No password-recovery events have been recorded.'}
         tableClassName="w-full min-w-[900px] table-auto border-collapse text-xs sm:text-sm"

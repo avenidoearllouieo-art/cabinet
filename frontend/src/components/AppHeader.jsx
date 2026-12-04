@@ -27,7 +27,7 @@ export default function AppHeader() {
     localStorage.removeItem('access')
     localStorage.removeItem('refresh')
     localStorage.removeItem('user')
-    navigate('/')
+    navigate('/login')
   }
 
   const handleSearch = (e) => {

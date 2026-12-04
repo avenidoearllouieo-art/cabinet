@@ -1,10 +1,9 @@
 import { Fragment, useEffect, useState } from 'react'
 
-export default function DataTable({ columns, data, rows, loading, onRowClick, showActions = true, emptyMessage = 'No data available', rowClassName, variant = 'default', expandable = false, renderExpandedRow, renderMobileCard, constrainTableHeight = true, tableClassName = 'w-full min-w-[680px] table-auto border-collapse text-xs sm:text-sm', tableWrapperClassName = '' }) {
+export default function DataTable({ columns, data, rows, loading, onRowClick, showActions = true, emptyMessage = 'No data available', rowClassName, variant = 'default', renderMobileCard, constrainTableHeight = true, tableClassName = 'w-full min-w-[680px] table-auto border-collapse text-xs sm:text-sm', tableWrapperClassName = '' }) {
   const tableData = Array.isArray(data) ? data : Array.isArray(rows) ? rows : []
   const hasData = tableData.length > 0
   const addActionsColumn = showActions && !columns.some((c) => c.key === 'actions')
-  const [expandedRows, setExpandedRows] = useState(() => new Set())
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < 600)
   const primaryColumn = columns.find((column) => ['title', 'name', 'student_name', 'activity_title', 'section_name', 'username'].includes(column.key)) || columns[0]
   const mobileDetailColumns = columns.filter((column) => column !== primaryColumn)
@@ -34,15 +33,6 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
     }
 
     return cellValue
-  }
-
-  const toggleExpandedRow = (rowKey) => {
-    setExpandedRows((current) => {
-      const next = new Set(current)
-      if (next.has(rowKey)) next.delete(rowKey)
-      else next.add(rowKey)
-      return next
-    })
   }
 
   const renderEditAction = (row) => (
@@ -85,13 +75,10 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
 
         {!loading && hasData && tableData.map((row, idx) => {
           const rowKey = String(row?.id ?? row?.pk ?? row?.user_id ?? idx)
-          const isExpanded = expandable && expandedRows.has(rowKey)
           if (renderMobileCard) {
             return (
               <article key={rowKey} className="min-w-0 rounded-lg border border-[#dbe5f0] bg-white p-3 shadow-sm">
                 {renderMobileCard(row, {
-                  expanded: isExpanded,
-                  toggleExpanded: () => toggleExpandedRow(rowKey),
                   onView: () => onRowClick?.(row),
                 })}
               </article>
@@ -100,17 +87,6 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
           return (
             <article key={rowKey} className="min-w-0 rounded-lg border border-[#dbe5f0] bg-white p-3 shadow-sm">
               <div className="flex min-w-0 items-start gap-2">
-                {expandable && (
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    aria-label={`${isExpanded ? 'Collapse' : 'Expand'} row ${idx + 1}`}
-                    onClick={() => toggleExpandedRow(rowKey)}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFC107]"
-                  >
-                    {isExpanded ? '−' : '+'}
-                  </button>
-                )}
                 <div className="min-w-0 flex-1">
                   {primaryColumn && <p className="text-[10px] font-semibold uppercase leading-4 text-slate-500">{primaryColumn.label}</p>}
                   {primaryColumn && <div className="break-words text-sm font-semibold text-[#28415f]">{renderCell(primaryColumn, row)}</div>}
@@ -138,9 +114,6 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
               )}
 
               {addActionsColumn && <div className="mt-2 border-t border-slate-100 pt-2">{renderEditAction(row)}</div>}
-              {isExpanded && renderExpandedRow && (
-                <div className="mt-2 border-t border-slate-100 pt-2 text-sm text-slate-700">{renderExpandedRow(row)}</div>
-              )}
             </article>
           )
         })}
@@ -151,7 +124,6 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
       <table className={tableClassName}>
         <thead className="bg-[#f7f9fc]">
           <tr>
-            {expandable && <th className="w-10 border-b border-[#dfe5eb] bg-[#f7f9fc] px-2 py-3 text-center text-xs font-semibold uppercase text-[#64748b]" aria-label="Expand row">+</th>}
             {columns.map((col) => (
               <th
                 key={col.key}
@@ -162,7 +134,7 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
             ))}
             {addActionsColumn && (
                 <th className="sticky top-0 z-20 border-b border-[#dfe5eb] bg-[#f7f9fc] px-3 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">
-                Action
+                Actions
               </th>
             )}
           </tr>
@@ -170,7 +142,7 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
         <tbody className="divide-y divide-[#E5E7EB]">
           {loading && (
             <tr>
-              <td colSpan={columns.length + (addActionsColumn ? 1 : 0) + (expandable ? 1 : 0)} className="px-3 py-8 text-center text-[#64748b] sm:px-6 sm:py-12">
+              <td colSpan={columns.length + (addActionsColumn ? 1 : 0)} className="px-3 py-8 text-center text-[#64748b] sm:px-6 sm:py-12">
                 <div className="flex flex-col items-center justify-center gap-3">
                   <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-slate-500" />
                   <span>Loading records…</span>
@@ -181,7 +153,7 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
 
           {!loading && !hasData && (
             <tr>
-              <td colSpan={columns.length + (addActionsColumn ? 1 : 0) + (expandable ? 1 : 0)} className="px-3 py-8 text-center text-[#64748b] sm:px-6 sm:py-16">
+              <td colSpan={columns.length + (addActionsColumn ? 1 : 0)} className="px-3 py-8 text-center text-[#64748b] sm:px-6 sm:py-16">
                 <div className="mx-auto flex max-w-md flex-col items-center gap-4 rounded-2xl border border-dashed border-[#cbd8e6] bg-[#f7f9fc] px-6 py-10">
                   <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-slate-400 shadow-sm">
                     <span className="text-2xl">📭</span>
@@ -196,27 +168,12 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
           {!loading && hasData && tableData.map((row, idx) => (
             (() => {
               const rowKey = String(row?.id ?? row?.pk ?? row?.user_id ?? idx)
-              const isExpanded = expandable && expandedRows.has(rowKey)
               return (
                 <Fragment key={rowKey}>
                   <tr
                     onClick={() => onRowClick?.(row)}
                     className={`h-12 transition-colors duration-200 ${onRowClick ? 'cursor-pointer hover:bg-[#f4f8fc]' : variant === 'monitoring' ? 'hover:bg-[#f4f8fc]' : ''} ${idx % 2 === 0 ? 'bg-white' : 'bg-[#fbfcfe]'} ${typeof rowClassName === 'function' ? (rowClassName(row, idx) || '') : (rowClassName || '')}`}
                   >
-                    {expandable && <td className="w-10 px-2 py-2 text-center">
-                      <button
-                        type="button"
-                        aria-expanded={isExpanded}
-                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} row ${idx + 1}`}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          toggleExpandedRow(rowKey)
-                        }}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-semibold leading-none text-slate-700 shadow-sm hover:border-taptrack-gold hover:bg-slate-50"
-                      >
-                        {isExpanded ? '−' : '+'}
-                      </button>
-                    </td>}
                     {columns.map((col) => (
                       <td key={`${rowKey}-${col.key}`} data-column={col.key} className={`min-w-0 whitespace-normal break-words px-3 py-3 align-middle text-[#39506c] ${col.className || ''}`}>
                         {renderCell(col, row)}
@@ -224,13 +181,6 @@ export default function DataTable({ columns, data, rows, loading, onRowClick, sh
                     ))}
                     {addActionsColumn && <td className="min-w-0 whitespace-normal break-words px-3 py-3 align-middle text-[#374151]">{renderEditAction(row)}</td>}
                   </tr>
-                  {isExpanded && (
-                    <tr key={`${rowKey}-expanded`} className="bg-slate-50">
-                      <td colSpan={columns.length + (addActionsColumn ? 1 : 0) + (expandable ? 1 : 0)} className="border-b border-slate-200 px-3 py-2 sm:px-5">
-                        <div className="rounded-lg bg-slate-50 px-3 py-3 text-xs text-slate-700 sm:text-sm">{renderExpandedRow?.(row)}</div>
-                      </td>
-                    </tr>
-                  )}
                 </Fragment>
               )
             })()
