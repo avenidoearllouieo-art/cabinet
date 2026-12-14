@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App.jsx'
-import { motorDispatchStatus } from './utils/motorDispatchStatus.js'
+import { motorDispatchStatus, motorPositionStatus } from './utils/motorDispatchStatus.js'
 
 const djangoPasswordResetStatusUrl = `${(import.meta.env.VITE_DJANGO_API_BASE_URL || '/api').replace(/\/$/, '')}/auth/password-reset/status/`
 
@@ -23,6 +23,24 @@ describe('Cabinet motor dispatch reporting', () => {
     expect(message).toMatch(/Motor dispatch unavailable/i)
     expect(message).toMatch(/does not confirm motor transmission/i)
     expect(message).not.toMatch(/motor dispatched/i)
+  })
+
+  it('labels relay limit activity without claiming a verified endpoint', () => {
+    expect(motorPositionStatus({
+      bench_mode: 'station2_relay_motion',
+      open_inputs: { 'Station 2': true },
+      close_inputs: { 'Station 2': false },
+    })).toMatch(/Open limit active.*physical endpoint not verified/i)
+    expect(motorPositionStatus({
+      bench_mode: 'station2_relay_motion',
+      open_inputs: { 'Station 2': false },
+      close_inputs: { 'Station 2': true },
+    })).toMatch(/Closed limit active.*physical endpoint not verified/i)
+    expect(motorPositionStatus({
+      bench_mode: 'station2_relay_motion',
+      open_inputs: { 'Station 2': false },
+      close_inputs: { 'Station 2': false },
+    })).toMatch(/Open\/Closed position not verified/i)
   })
 
   it('distinguishes disabled, not-sent, busy, failed, dispatched, and unknown outcomes', () => {
@@ -561,7 +579,7 @@ describe('Cabinet real NFC bridge mode', () => {
     await user.click(await screen.findByRole('button', { name: /CABINET STATUS/i }))
 
     expect(await screen.findByText('Motor actuation: Enabled')).toBeTruthy()
-    expect(screen.getByText('Physical cabinet position: Not reported by controller')).toBeTruthy()
+    expect(screen.getByText('Motor position: Physical position not verified')).toBeTruthy()
     expect(screen.getByText('Motor controller: Serial controller')).toBeTruthy()
     expect(screen.getByText('Controller connection: connected')).toBeTruthy()
     expect(screen.getByText('Occupied')).toBeTruthy()

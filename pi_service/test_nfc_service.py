@@ -883,6 +883,88 @@ class MotorDispatchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'verified selected motor protocol'):
                 create_motor_controller()
 
+    def test_station2_relay_factory_requires_commissioning_and_configuration(self):
+        base_environment = {
+            'TAPTRACK_MOTOR_MODE': 'serial',
+            'TAPTRACK_MOTOR_ACTUATION_ENABLED': 'true',
+            'TAPTRACK_MOTOR_SERIAL_DEVICE': '/dev/serial/by-id/usb-TapTrack-controller',
+            'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_ESTOP_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED': 'true',
+            'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED': 'true',
+            'TAPTRACK_CABINET_WORKFLOW_PROXY_TOKEN': 'c' * 64,
+            'TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED': 'true',
+        }
+        with patch.dict(os.environ, {
+            **base_environment,
+            'TAPTRACK_MOTOR_BENCH_MODE': 'station2_relay',
+        }, clear=True):
+            with self.assertRaisesRegex(RuntimeError, 'migration is not commissioned'):
+                create_motor_controller()
+
+        with patch.dict(os.environ, {
+            **base_environment,
+            'TAPTRACK_MOTOR_BENCH_MODE': 'station2_relay_motion',
+        }, clear=True):
+            with self.assertRaisesRegex(RuntimeError, 'verified selected motor protocol'):
+                create_motor_controller()
+
+        with patch.dict(os.environ, {
+            **base_environment,
+            'TAPTRACK_MOTOR_BENCH_MODE': 'station2_relay_motion',
+            'TAPTRACK_MOTOR_RELAY_CONFIGURATION_VERIFIED': 'true',
+        }, clear=True):
+            controller = create_motor_controller()
+            self.assertIsInstance(controller, SerialMotorController)
+            self.assertEqual(controller.bench_mode, 'station2_relay_motion')
+
+    def test_station2_relay_dispatch_is_station_only_and_armed(self):
+        relay_environment = {
+            'TAPTRACK_MOTOR_BENCH_MODE': 'station2_relay_motion',
+            'TAPTRACK_MOTOR_ACTUATION_ENABLED': 'true',
+            'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_ESTOP_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED': 'true',
+            'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED': 'true',
+            'TAPTRACK_MOTOR_RELAY_CONFIGURATION_VERIFIED': 'true',
+            'TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED': 'true',
+        }
+        serial_port = FakeSerial(bench_mode='station2_relay_motion')
+        with patch.dict(os.environ, relay_environment):
+            controller = SerialMotorController(serial_instance=serial_port)
+            self.assertTrue(controller.recover(
+                operator_confirmed_driver_power_isolated=True,
+                operator_confirmed_stationary=True,
+                operator_confirmed_esp32_power_cycled=True,
+            ))
+            service = NFCService(
+                MockNFCReader(),
+                self.store,
+                FakeVerifier((200, {})),
+                motor_controller=controller,
+                motor_actuation_enabled=True,
+            )
+
+            station1 = service.dispatch_motor_transition(
+                'finish_open',
+                'Station 1',
+                200,
+                self.response('station1-session', 'Station 1', 'open'),
+            )
+            self.assertEqual(station1.outcome, MotorOutcome.REJECTED)
+            self.assertTrue(station1.dispatch_skipped)
+
+            station2 = service.dispatch_motor_transition(
+                'finish_open',
+                'Station 2',
+                200,
+                self.response('station2-session', 'Station 2', 'open'),
+                deadline=time.monotonic() + 2,
+            )
+            self.assertEqual(station2.outcome, MotorOutcome.COMPLETED)
+            self.assertTrue(station2.command_transmitted)
+            self.assertEqual(station2.transaction_id, 1)
+
     def test_serial_actuation_requires_configured_and_verified_workflow_ingress(self):
         safety_env = {
             'TAPTRACK_MOTOR_MODE': 'serial',
@@ -1295,6 +1377,57 @@ class NFCBridgeHTTPTests(unittest.TestCase):
         )
         with urllib.request.urlopen(request) as response:
             return response.status, json.loads(response.read().decode('utf-8'))
+
+    def test_station2_relay_workflow_preflight_is_station_only_and_fail_closed(self):
+        diagnostic_environment = {
+            'TAPTRACK_MOTOR_BENCH_MODE': 'station2_relay',
+        }
+        with patch.dict(os.environ, diagnostic_environment):
+            diagnostic_controller = SerialMotorController(
+                serial_instance=FakeSerial(bench_mode='station2_relay'),
+            )
+            self.service.motor_controller = diagnostic_controller
+            self.service.motor_actuation_enabled = False
+            with self.assertRaises(urllib.error.HTTPError) as diagnostic_error:
+                self.post_json('/cabinet/workflow', {
+                    'command': 'finish_open',
+                    'station': 'Station 2',
+                })
+            diagnostic_payload = json.loads(diagnostic_error.exception.read().decode('utf-8'))
+            self.assertEqual(diagnostic_error.exception.code, HTTPStatus.SERVICE_UNAVAILABLE)
+            self.assertFalse(diagnostic_payload['serial_command_sent'])
+            self.assertIn('not commissioned', diagnostic_payload['error'])
+
+        relay_environment = {
+            'TAPTRACK_MOTOR_BENCH_MODE': 'station2_relay_motion',
+            'TAPTRACK_MOTOR_ACTUATION_ENABLED': 'true',
+            'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_ESTOP_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED': 'true',
+            'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED': 'true',
+            'TAPTRACK_MOTOR_RELAY_CONFIGURATION_VERIFIED': 'true',
+            'TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED': 'true',
+        }
+        with patch.dict(os.environ, relay_environment):
+            relay_controller = SerialMotorController(
+                serial_instance=FakeSerial(bench_mode='station2_relay_motion'),
+            )
+            self.assertTrue(relay_controller.recover(
+                operator_confirmed_driver_power_isolated=True,
+                operator_confirmed_stationary=True,
+                operator_confirmed_esp32_power_cycled=True,
+            ))
+            self.service.motor_controller = relay_controller
+            self.service.motor_actuation_enabled = True
+            with self.assertRaises(urllib.error.HTTPError) as station_error:
+                self.post_json('/cabinet/workflow', {
+                    'command': 'finish_open',
+                    'station': 'Station 1',
+                })
+            station_payload = json.loads(station_error.exception.read().decode('utf-8'))
+            self.assertEqual(station_error.exception.code, HTTPStatus.SERVICE_UNAVAILABLE)
+            self.assertFalse(station_payload['serial_command_sent'])
+            self.assertIn('Station 2 is not ready', station_payload['error'])
 
     def test_commissioning_marker_transitions_fail_closed_across_restart_and_reboot(self):
         self.service.verifier.workflow = lambda command=None, station=None: (200, {})

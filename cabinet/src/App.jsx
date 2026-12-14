@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { isSessionMember, recordClosingAttendance } from './services/cabinetAttendance'
-import { motorDispatchStatus } from './utils/motorDispatchStatus.js'
+import { motorDispatchStatus, motorPositionStatus } from './utils/motorDispatchStatus.js'
 import {
   CabinetAnimation,
   EmptyState,
@@ -180,6 +180,9 @@ export default function App() {
   const stationMovementRestriction = (station, action) => {
     const motor = serviceStatus?.motor
     if (blockedStations[station]) return blockedStations[station].reason || 'Station limit fault requires supervised inspection.'
+    if (Array.isArray(motor?.active_stations) && !motor.active_stations.includes(station)) {
+      return `${station} is unavailable in the active motor profile.`
+    }
     const direction = action?.toUpperCase()
     if (direction === 'CLOSE' && motor?.close_available === false) return 'Closing is unavailable in this motor mode.'
     if (motor?.bench_mode !== 'four_limits') return ''
@@ -199,8 +202,12 @@ export default function App() {
       ? 'Emergency stop active'
       : serviceStatus.motor?.fault_code === 'LIMIT_INPUT_ABORT'
         ? `Unexpected limit switch activation: ${serviceStatus.motor.recovery_reason || 'manual safety recovery required'}`
-        : serviceStatus.motor?.actuation_enabled === false
-          ? `Maintenance mode: Motor actuation disabled${serviceStatus.motor.safety_recovery_required ? ` — Safety recovery required: ${serviceStatus.motor.recovery_reason || 'controller is disarmed'}` : ''}`
+        : serviceStatus.motor?.bench_mode === 'station2_relay'
+          ? 'Station 2 relay migration not commissioned'
+          : serviceStatus.motor?.bench_mode === 'station2_relay_motion' && motorReady
+            ? 'Station 2 relay motion ready — Station 1 unavailable'
+            : serviceStatus.motor?.actuation_enabled === false
+              ? `Maintenance mode: Motor actuation disabled${serviceStatus.motor.safety_recovery_required ? ` — Safety recovery required: ${serviceStatus.motor.recovery_reason || 'controller is disarmed'}` : ''}`
           : serviceStatus.motor?.safety_recovery_required && serviceStatus.motor?.fault_code === 'PHYSICAL_POSITION_UNKNOWN'
             ? 'Physical position unknown'
             : serviceStatus.motor?.safety_recovery_required
@@ -1764,7 +1771,7 @@ export default function App() {
                     <p>Hardware state: {motorReadinessMessage}</p>
                     {serviceStatus.motor.recovery_reason && <p>Safety status: {serviceStatus.motor.recovery_reason}</p>}
                     {serviceStatus.motor.fault_code && <p>Fault code: {serviceStatus.motor.fault_code}</p>}
-                    <p>Physical cabinet position: {serviceStatus.motor.physical_movement_verified === true ? 'Verified' : serviceStatus.motor.physical_movement_verified === false ? 'Not verified' : 'Not reported by controller'}</p>
+                    <p>Motor position: {motorPositionStatus(serviceStatus.motor)}</p>
                   </div>
                 )}
                 {serviceStatus.error && <details className="nfc-diagnostics">

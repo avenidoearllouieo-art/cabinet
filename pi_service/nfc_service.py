@@ -272,6 +272,10 @@ def create_motor_controller() -> MockMotorController | SerialMotorController:
         return MockMotorController()
 
     bench_mode = configured_bench_mode()
+    if bench_mode == 'station2_relay' and actuation_enabled:
+        raise RuntimeError(
+            'Station 2 relay migration is not commissioned; actuation must remain disabled.'
+        )
     if actuation_enabled:
         required_confirmations = [
             'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED',
@@ -283,6 +287,7 @@ def create_motor_controller() -> MockMotorController | SerialMotorController:
             'open_only': 'TAPTRACK_MOTOR_BENCH_OPEN_ONLY_CONFIRMED',
             'bidirectional': 'TAPTRACK_MOTOR_BIDIRECTIONAL_CONFIRMED',
             'four_limits': 'TAPTRACK_MOTOR_FOUR_LIMITS_CONFIRMED',
+            'station2_relay_motion': 'TAPTRACK_MOTOR_RELAY_CONFIGURATION_VERIFIED',
         }[bench_mode])
         if any(os.environ.get(name, '').strip().lower() != 'true' for name in required_confirmations):
             raise RuntimeError(
@@ -1513,6 +1518,34 @@ class NFCService:
         action = MOTOR_WORKFLOW_TRANSITIONS.get(command)
         if action is None:
             return None
+        if isinstance(self.motor_controller, SerialMotorController) and self.motor_controller.bench_mode == 'station2_relay':
+            return MotorCommandResult(
+                station,
+                action,
+                '',
+                MotorOutcome.REJECTED,
+                dispatch_skipped=True,
+                command_transmitted=False,
+                error='Station 2 relay migration is not commissioned; no motor command was sent.',
+            )
+        if (
+            isinstance(self.motor_controller, SerialMotorController)
+            and self.motor_controller.bench_mode == 'station2_relay_motion'
+            and (
+                station != 'Station 2'
+                or not self.motor_actuation_enabled
+                or not self.motor_controller.armed
+            )
+        ):
+            return MotorCommandResult(
+                station,
+                action,
+                '',
+                MotorOutcome.REJECTED,
+                dispatch_skipped=True,
+                command_transmitted=False,
+                error='Station 2 motion is not armed.',
+            )
         if status_code != HTTPStatus.OK:
             logger.warning(
                 'motor_action_skipped workflow_action=%s station=%s reason=django_http_status status=%s',
@@ -1605,8 +1638,11 @@ class NFCService:
                 action_record['status'],
             )
             return motor_result_from_action(action_record, historical=True)
-        # CLOSE is journaled as an inhibition and needs no controller access.
-        if action == 'OPEN' and not self._motor_command_lock.acquire(blocking=False):
+        needs_lock = action == 'OPEN' or (
+            isinstance(self.motor_controller, SerialMotorController)
+            and self.motor_controller.bench_mode == 'station2_relay_motion'
+        )
+        if needs_lock and not self._motor_command_lock.acquire(blocking=False):
             logger.warning(
                 'motor_action_skipped workflow_action=%s station=%s action_id=%s reason=another_action_in_progress',
                 command,
@@ -1709,7 +1745,9 @@ class NFCService:
 
             close_available = (
                 isinstance(self.motor_controller, SerialMotorController)
-                and self.motor_controller.bench_mode in ('bidirectional', 'four_limits')
+                and self.motor_controller.bench_mode in (
+                    'bidirectional', 'four_limits', 'station2_relay_motion',
+                )
             )
             if action == 'CLOSE' and not close_available:
                 inhibited_reason, reason_code = CLOSE_UNAVAILABLE, 'bench_open_only'
@@ -1887,7 +1925,7 @@ class NFCService:
                 )
             return result
         finally:
-            if action == 'OPEN':
+            if needs_lock:
                 self._motor_command_lock.release()
 
     def process_uid(self, uid: str) -> dict:
@@ -2311,6 +2349,38 @@ class NFCHandler(BaseHTTPRequestHandler):
             if time.monotonic() >= deadline:
                 self._send_workflow_expired()
                 return
+            if (
+                isinstance(service.motor_controller, SerialMotorController)
+                and service.motor_controller.bench_mode == 'station2_relay'
+                and command != 'cancel'
+            ):
+                self._send_workflow_json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                    'error': 'Relay migration is not commissioned; Cabinet movement workflow is inhibited.',
+                    'serial_command_sent': False,
+                })
+                return
+            if (
+                isinstance(service.motor_controller, SerialMotorController)
+                and service.motor_controller.bench_mode == 'station2_relay_motion'
+                and command != 'cancel'
+            ):
+                motor = service.motor_controller
+                state = motor.status_snapshot()
+                if (
+                    station != 'Station 2'
+                    or not service.motor_actuation_enabled
+                    or not motor.armed
+                    or state.get('blocked_stations', {}).get(station)
+                    or state.get('stop_latched') is not False
+                    or state.get('open_inputs') != {'Station 2': False}
+                    or state.get('close_inputs') != {'Station 2': False}
+                    or state.get('limit_abort_latched') is not False
+                ):
+                    self._send_workflow_json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        'error': 'Station 2 is not ready for motion; no workflow request sent.',
+                        'serial_command_sent': False,
+                    })
+                    return
             try:
                 status_code, response = service.verifier.workflow(command, station)
             except DjangoRequestError as error:

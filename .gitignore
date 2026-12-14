@@ -52,3 +52,11 @@ frontend/users-module.js
 *.njsproj
 *.sln
 *.sw?
+
+# Firmware build output and local backups
+firmware/**/build/
+*.bin
+*.elf
+*.map
+*.backup
+*.before-*

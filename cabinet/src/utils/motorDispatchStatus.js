@@ -1,3 +1,19 @@
+export function motorPositionStatus(motor) {
+  if (!motor || typeof motor !== 'object') {
+    return 'Motor position unavailable'
+  }
+  if (motor.bench_mode === 'station2_relay_motion') {
+    if (motor.open_inputs?.['Station 2'] === true) {
+      return 'Open limit active — physical endpoint not verified'
+    }
+    if (motor.close_inputs?.['Station 2'] === true) {
+      return 'Closed limit active — physical endpoint not verified'
+    }
+    return 'Open/Closed position not verified'
+  }
+  return 'Physical position not verified'
+}
+
 export function motorDispatchStatus(dispatch, expectedAction) {
   if (!dispatch || typeof dispatch !== 'object' || Array.isArray(dispatch)) {
     return 'Motor dispatch unavailable: the Pi service did not report a result. Workflow completion does not confirm motor transmission or shutter movement.'

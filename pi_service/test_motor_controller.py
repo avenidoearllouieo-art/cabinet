@@ -90,7 +90,14 @@ class FakeSerial:
                 )
         elif payload.startswith(b'STATUS,2,'):
             nonce = payload[:-1].decode('ascii').split(',')[2]
-            if self.bench_mode == 'four_limits':
+            if self.bench_mode in ('station2_relay', 'station2_relay_motion'):
+                status = (
+                    f'STATE,2,{self.session_ids[0]},{nonce},{self.last_transaction_id},{self.motor_state},'
+                    f'{int(self.stop_latched)},{int(self.open_inputs[1])},{int(self.close_inputs[1])},'
+                    f'{int(self.limit_abort_latched)},'
+                    f'{"RELAY_S2_DIAG_V1" if self.bench_mode == "station2_relay" else "RELAY_S2_MOTION_V1"}\n'
+                )
+            elif self.bench_mode == 'four_limits':
                 status = (
                     f'STATE,2,{self.session_ids[0]},{nonce},{self.last_transaction_id},{self.motor_state},'
                     f'{int(self.stop_latched)},{int(self.open_inputs[0])},{int(self.open_inputs[1])},'
@@ -109,6 +116,14 @@ class FakeSerial:
                     f'{int(self.stop_latched)},{int(self.open_inputs[0])},{int(self.open_inputs[1])},BENCH_OPEN_ONLY\n'
                 )
             self.responses.append(self.status_override if self.status_override is not None else status.encode('ascii'))
+        elif payload.startswith(b'ARM,2,'):
+            fields = payload[:-1].decode('ascii').split(',')
+            _, _, session_id, nonce = fields
+            self.responses.append(f'ARMED,2,{session_id},{nonce}\n'.encode('ascii'))
+        elif payload.startswith(b'DISARM,2,'):
+            fields = payload[:-1].decode('ascii').split(',')
+            _, _, session_id, nonce = fields
+            self.responses.append(f'DISARMED,2,{session_id},{nonce}\n'.encode('ascii'))
         elif payload.startswith(b'SPEED,2,'):
             fields = payload[:-1].decode('ascii').split(',')
             _, _, session_id, profile = fields
@@ -195,6 +210,47 @@ class SerialMotorControllerTests(unittest.TestCase):
                 last_command = next((line for line in reversed(serial_port.writes) if line.startswith(b'CMD,')), None)
                 self.assertEqual(last_command, f'CMD,2,{SESSION},1,{command}\n'.encode())
                 self.assertEqual([line.split(',')[4] for line in result.responses], ['ACCEPTED', 'BUSY', 'DONE'])
+
+    def test_station2_relay_motion_recovery_status_and_command_mapping(self):
+        relay_environment = {
+            'TAPTRACK_MOTOR_BENCH_MODE': 'station2_relay_motion',
+            'TAPTRACK_MOTOR_ACTUATION_ENABLED': 'true',
+            'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_ESTOP_INSTALLED': 'true',
+            'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED': 'true',
+            'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED': 'true',
+            'TAPTRACK_MOTOR_RELAY_CONFIGURATION_VERIFIED': 'true',
+            'TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED': 'true',
+        }
+        serial_port = FakeSerial(bench_mode='station2_relay_motion')
+        with patch.dict('os.environ', relay_environment):
+            controller = SerialMotorController(serial_instance=serial_port)
+            self.arm_for_bench_test(controller)
+
+            snapshot = controller.status_snapshot()
+            self.assertEqual(snapshot['active_stations'], ['Station 2'])
+            self.assertEqual(snapshot['open_inputs'], {'Station 2': False})
+            self.assertEqual(snapshot['close_inputs'], {'Station 2': False})
+            self.assertTrue(snapshot['close_available'])
+            self.assertTrue(controller.armed)
+
+            station1 = controller.command('Station 1', 'OPEN')
+            self.assertEqual(station1.outcome, MotorOutcome.REJECTED)
+            self.assertFalse(station1.command_transmitted)
+
+            for transaction_id, (action, command) in enumerate(
+                (('OPEN', '3'), ('CLOSE', '4')), start=1,
+            ):
+                result = controller.command('Station 2', action)
+                self.assertEqual(result.outcome, MotorOutcome.COMPLETED)
+                self.assertEqual(result.transaction_id, transaction_id)
+                last_command = next(
+                    line for line in reversed(serial_port.writes) if line.startswith(b'CMD,')
+                )
+                self.assertEqual(
+                    last_command,
+                    f'CMD,2,{SESSION},{transaction_id},{command}\n'.encode('ascii'),
+                )
 
     def four_limit_controller(self, serial_port):
         with patch.dict('os.environ', {'TAPTRACK_MOTOR_BENCH_MODE': 'four_limits'}):

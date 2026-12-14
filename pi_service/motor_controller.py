@@ -34,14 +34,30 @@ MAX_FRAME_BYTES = 96
 MAX_TRANSACTION_ID = 0xFFFFFFFF
 logger = logging.getLogger(__name__)
 
-BENCH_MODES = {'open_only', 'bidirectional', 'four_limits'}
+BENCH_MODES = {'open_only', 'bidirectional', 'four_limits', 'station2_relay', 'station2_relay_motion'}
+RELAY_STAGE_INHIBIT = 'Station 2 relay migration is not commissioned; no motor command was sent.'
 MOTOR_SPEED_PROFILES = {'conservative', 'medium', 'fast'}
+
+
+def relay_motion_confirmed() -> bool:
+    return all(os.environ.get(name, '').strip().lower() == 'true' for name in (
+        'TAPTRACK_MOTOR_ACTUATION_ENABLED',
+        'TAPTRACK_MOTOR_LIMIT_SWITCHES_INSTALLED',
+        'TAPTRACK_MOTOR_ESTOP_INSTALLED',
+        'TAPTRACK_MOTOR_RECOVERY_PROCEDURE_APPROVED',
+        'TAPTRACK_MOTOR_INDEPENDENT_STOP_VERIFIED',
+        'TAPTRACK_MOTOR_RELAY_CONFIGURATION_VERIFIED',
+        'TAPTRACK_CABINET_WORKFLOW_INGRESS_VERIFIED',
+    ))
 
 
 def configured_bench_mode() -> str:
     mode = os.environ.get('TAPTRACK_MOTOR_BENCH_MODE', 'open_only').strip().lower()
     if mode not in BENCH_MODES:
-        raise RuntimeError('TAPTRACK_MOTOR_BENCH_MODE must be open_only, bidirectional, or four_limits.')
+        raise RuntimeError(
+            'TAPTRACK_MOTOR_BENCH_MODE must be open_only, bidirectional, four_limits, '
+            'station2_relay, or station2_relay_motion.'
+        )
     return mode
 
 COMMANDS = {
@@ -416,6 +432,8 @@ class SerialMotorController:
             'open_only': (10, 'BENCH_OPEN_ONLY'),
             'bidirectional': (10, 'BENCH_BIDIRECTIONAL'),
             'four_limits': (13, 'BENCH_NC_ENDPOINT'),
+            'station2_relay': (11, 'RELAY_S2_DIAG_V1'),
+            'station2_relay_motion': (11, 'RELAY_S2_MOTION_V1'),
         }[self.bench_mode]
         if (len(fields) != expected_length or fields[:2] != ['STATE', '2']
                 or fields[2:4] != [session, nonce] or fields[-1] != capability
@@ -424,6 +442,15 @@ class SerialMotorController:
                 or not (TRANSACTION_PATTERN.fullmatch(fields[4]) or fields[4] == '0')
                 or int(fields[4]) > MAX_TRANSACTION_ID):
             raise _ProtocolError('Missing, incompatible, or uncorrelated motor safety status.')
+        if self.bench_mode in ('station2_relay', 'station2_relay_motion'):
+            return {
+                'last_transaction': int(fields[4]),
+                'motion': fields[5],
+                'stop_latched': fields[6] == '1',
+                'open_inputs': {'Station 2': fields[7] == '1'},
+                'close_inputs': {'Station 2': fields[8] == '1'},
+                'limit_abort_latched': fields[9] == '1',
+            }
         safety = {
             'last_transaction': int(fields[4]),
             'motion': fields[5],
@@ -604,7 +631,10 @@ class SerialMotorController:
             'recovery_reason': self._recovery_reason if self._unknown else None,
             'bench_mode': self.bench_mode,
             'speed_profile': self.speed_profile,
-            'close_available': self.bench_mode in ('bidirectional', 'four_limits'),
+            'close_available': (
+                self.bench_mode in ('bidirectional', 'four_limits')
+                or (self.bench_mode == 'station2_relay_motion' and self.armed)
+            ),
             'stop_latched': safety['stop_latched'] if safety else None,
             'open_inputs': dict(safety['open_inputs']) if safety else None,
             'physical_movement_verified': False,
@@ -627,7 +657,19 @@ class SerialMotorController:
                 'unresolved_safety_fault': self._state.get('unresolved_safety_fault'),
             },
         }
-        if self.bench_mode == 'four_limits':
+        if self.bench_mode == 'station2_relay':
+            snapshot.update(
+                active_stations=['Station 2'],
+                relay_commissioned=False,
+                safety_recovery_required=True,
+                recovery_reason=RELAY_STAGE_INHIBIT,
+            )
+        if self.bench_mode == 'station2_relay_motion':
+            snapshot.update(
+                active_stations=['Station 2'],
+                relay_commissioned=relay_motion_confirmed(),
+            )
+        if self.bench_mode in ('four_limits', 'station2_relay', 'station2_relay_motion'):
             snapshot['close_inputs'] = dict(safety['close_inputs']) if safety else None
             snapshot['limit_abort_latched'] = safety['limit_abort_latched'] if safety else None
         return snapshot
@@ -635,6 +677,24 @@ class SerialMotorController:
     def command(self, station: str, action: str, *, deadline: float | None = None) -> MotorCommandResult:
         command = self._resolve_command(station, action)
         normalized_action = action.strip().upper()
+        if self.bench_mode == 'station2_relay':
+            reason = (
+                'Station 1 is disabled in Station 2 relay mode.'
+                if station != 'Station 2' else RELAY_STAGE_INHIBIT
+            )
+            return self._result(
+                station, normalized_action, command, MotorOutcome.REJECTED, error=reason,
+            )
+        if self.bench_mode == 'station2_relay_motion' and (
+            station != 'Station 2' or not relay_motion_confirmed()
+        ):
+            return self._result(
+                station,
+                normalized_action,
+                command,
+                MotorOutcome.REJECTED,
+                error='Relay motion is not authorized for this station.',
+            )
         if normalized_action == 'CLOSE' and self.bench_mode == 'open_only':
             return self._result(station, normalized_action, '', MotorOutcome.REJECTED, error=CLOSE_UNAVAILABLE)
         if deadline is None:
@@ -724,6 +784,21 @@ class SerialMotorController:
                     return self._result(
                         station, normalized_action, command, MotorOutcome.REJECTED,
                         error='ENDPOINT_REVERSE_REQUIRED: release both station limits and select the opposite direction.',
+                    )
+                if self.bench_mode == 'station2_relay_motion' and (
+                    any(safety['open_inputs'].values())
+                    or any(safety.get('close_inputs', {}).values())
+                ):
+                    self._latch(
+                        'Station 2 limit circuit open; inspect before recovery.',
+                        fault_code='LIMIT_INPUT_OPEN',
+                    )
+                    return self._result(
+                        station,
+                        normalized_action,
+                        command,
+                        MotorOutcome.REJECTED,
+                        error=self._recovery_reason,
                     )
                 target_inputs = safety['open_inputs'] if normalized_action == 'OPEN' else safety.get('close_inputs')
                 if target_inputs and target_inputs[station]:
@@ -865,6 +940,11 @@ class SerialMotorController:
         journal and therefore requires this full physical recovery procedure;
         this method cannot reconcile prior movement or prove position.
         """
+        if self.bench_mode == 'station2_relay' or (
+            self.bench_mode == 'station2_relay_motion' and not relay_motion_confirmed()
+        ):
+            logger.warning('motor_serial_recovery_refused reason=relay_migration_not_commissioned')
+            return False
         if (
             operator_confirmed_driver_power_isolated is not True
             or operator_confirmed_stationary is not True
@@ -911,6 +991,34 @@ class SerialMotorController:
                     unresolved_safety_fault=None,
                 ):
                     raise _ProtocolError('Persistent motor state could not be saved; controller remains disarmed.')
+                if self.bench_mode == 'station2_relay_motion':
+                    nonce = secrets.token_hex(8)
+                    arm_deadline = time.monotonic() + self.response_timeout
+                    try:
+                        self._write_frame(
+                            serial_port,
+                            f'ARM,2,{new_session_id},{nonce}\n'.encode('ascii'),
+                            deadline=arm_deadline,
+                        )
+                        if self._decode_fields(self._read_frame(serial_port, arm_deadline)) != [
+                            'ARMED', '2', new_session_id, nonce,
+                        ]:
+                            raise _ProtocolError('ESP32 refused or did not correlate authorization.')
+                    except Exception:
+                        try:
+                            disarm_deadline = time.monotonic() + min(self.response_timeout, 0.5)
+                            self._write_frame(
+                                serial_port,
+                                f'DISARM,2,{new_session_id},{secrets.token_hex(8)}\n'.encode('ascii'),
+                                deadline=disarm_deadline,
+                            )
+                        except Exception:
+                            pass
+                        self._latch(
+                            'Relay authorization failed; fresh operator recovery required.',
+                            fault_code='RELAY_ARM_FAILED',
+                        )
+                        raise
             except Exception as error:
                 self._unknown = True
                 self._disconnect()
@@ -960,7 +1068,13 @@ class SerialMotorController:
 
     @property
     def armed(self) -> bool:
-        return not self._unknown and not self._closed and self._communication_ready
+        return (
+            self.bench_mode != 'station2_relay'
+            and (self.bench_mode != 'station2_relay_motion' or relay_motion_confirmed())
+            and not self._unknown
+            and not self._closed
+            and self._communication_ready
+        )
 
     def _get_serial(self):
         if self._serial is not None:
