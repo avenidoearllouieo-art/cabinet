@@ -36,6 +36,7 @@ PI_RELEASE_FILES = (
     "test_password_reset_service.py",
     "test_motor_identity.py",
     "test_motor_connection.py",
+    "test_service_entrypoint.py",
 )
 TEST_MODULES = (
     "test_motor_controller",
@@ -44,6 +45,7 @@ TEST_MODULES = (
     "test_password_reset_service",
     "test_motor_identity",
     "test_motor_connection",
+    "test_service_entrypoint",
 )
 SKIPPED_DIRS = {".git", ".venv", "venv", "node_modules", "release-output"}
 SAFE_ENVIRONMENT_NAMES = {
