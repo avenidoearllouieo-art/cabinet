@@ -1,16 +1,34 @@
+function endpointStopAction(record) {
+  if (typeof record === 'string') return record.toUpperCase()
+  if (record && typeof record === 'object' && typeof record.action === 'string') {
+    return record.action.toUpperCase()
+  }
+  return null
+}
+
 export function motorPositionStatus(motor) {
   if (!motor || typeof motor !== 'object') {
     return 'Motor position unavailable'
   }
-  if (motor.bench_mode === 'station2_relay_motion') {
-    if (motor.open_inputs?.['Station 2'] === true) {
-      return 'Open limit active — physical endpoint not verified'
+
+  const activeStations = Array.isArray(motor.active_stations)
+    ? motor.active_stations
+    : ['Station 1', 'Station 2']
+  const station = activeStations.find((name) => {
+    const endpoint = endpointStopAction(motor.endpoint_stops?.[name])
+    return endpoint === 'OPEN' || endpoint === 'CLOSE'
+  })
+
+  if (station) {
+    const endpoint = endpointStopAction(motor.endpoint_stops?.[station])
+    if (endpoint === 'OPEN' && motor.open_inputs?.[station] === true) {
+      return 'Upper limit reached'
     }
-    if (motor.close_inputs?.['Station 2'] === true) {
-      return 'Closed limit active — physical endpoint not verified'
+    if (endpoint === 'CLOSE' && motor.close_inputs?.[station] === true) {
+      return 'Lower limit reached'
     }
-    return 'Open/Closed position not verified'
   }
+
   return 'Physical position not verified'
 }
 

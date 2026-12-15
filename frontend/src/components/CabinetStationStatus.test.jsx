@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import api from '../services/api.js'
 import CabinetStationStatus from './CabinetStationStatus.jsx'
 
@@ -8,6 +8,7 @@ vi.mock('../services/api.js', () => ({ default: { get: vi.fn() } }))
 describe('CabinetStationStatus', () => {
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     vi.resetAllMocks()
   })
 
@@ -50,9 +51,9 @@ describe('CabinetStationStatus', () => {
       expect(await screen.findByText('AVAILABLE')).toBeTruthy()
       expect(screen.getByText('No active session')).toBeTruthy()
       if (detailLevel === 'admin') {
-        expect(screen.getByText('Hardware readiness could not be verified.')).toBeTruthy()
+        expect(screen.getByText('Physical movement verification unavailable.')).toBeTruthy()
       } else {
-        expect(screen.queryByText('Hardware readiness could not be verified.')).toBeNull()
+        expect(screen.queryByText('Physical movement verification unavailable.')).toBeNull()
       }
       expect(screen.queryByText('STATUS UNKNOWN')).toBeNull()
     }
@@ -72,7 +73,7 @@ describe('CabinetStationStatus', () => {
     render(<CabinetStationStatus detailLevel="admin" />)
 
     expect(await screen.findByText('OCCUPIED')).toBeTruthy()
-    expect(screen.getByText('Hardware readiness could not be verified.')).toBeTruthy()
+    expect(screen.getByText('Physical movement verification unavailable.')).toBeTruthy()
     expect(screen.queryByText('AVAILABLE')).toBeNull()
   })
 
@@ -91,6 +92,39 @@ describe('CabinetStationStatus', () => {
 
     expect(await screen.findByText('STATUS UNKNOWN')).toBeTruthy()
     expect(screen.queryByText('AVAILABLE')).toBeNull()
+  })
+
+  it('updates the displayed status through the existing polling interval', async () => {
+    vi.useFakeTimers()
+    api.get
+      .mockResolvedValueOnce({ data: { stations: [{
+        station: 'Station 1',
+        status: 'UNKNOWN',
+        logical_status: 'AVAILABLE',
+        hardware_status: 'UNVERIFIED',
+        active_session: null,
+      }] } })
+      .mockResolvedValueOnce({ data: { stations: [{
+        station: 'Station 1',
+        status: 'OCCUPIED',
+        logical_status: 'OCCUPIED',
+        hardware_status: 'VERIFIED',
+        active_session: { participant_count: 1 },
+      }] } })
+
+    render(<CabinetStationStatus detailLevel="admin" />)
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByText('AVAILABLE')).toBeTruthy()
+
+    await act(async () => {
+      vi.advanceTimersByTime(15000)
+      await Promise.resolve()
+    })
+    expect(screen.getByText('OCCUPIED')).toBeTruthy()
+    expect(api.get).toHaveBeenCalledTimes(2)
   })
 
 })

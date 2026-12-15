@@ -172,6 +172,7 @@ export default function App() {
   const [serviceStatus, setServiceStatus] = useState(null)
   const motorReady = serviceStatus?.motor?.armed === true
     && serviceStatus.motor.actuation_enabled === true
+    && serviceStatus.motor.communication_ready === true
     && serviceStatus.motor.serial_connection === 'connected'
     && serviceStatus.motor.safety_recovery_required !== true
     && serviceStatus.motor.stop_latched !== true
@@ -204,8 +205,8 @@ export default function App() {
         ? `Unexpected limit switch activation: ${serviceStatus.motor.recovery_reason || 'manual safety recovery required'}`
         : serviceStatus.motor?.bench_mode === 'station2_relay'
           ? 'Station 2 relay migration not commissioned'
-          : serviceStatus.motor?.bench_mode === 'station2_relay_motion' && motorReady
-            ? 'Station 2 relay motion ready — Station 1 unavailable'
+          : motorReady
+            ? 'Controller ready'
             : serviceStatus.motor?.actuation_enabled === false
               ? `Maintenance mode: Motor actuation disabled${serviceStatus.motor.safety_recovery_required ? ` — Safety recovery required: ${serviceStatus.motor.recovery_reason || 'controller is disarmed'}` : ''}`
           : serviceStatus.motor?.safety_recovery_required && serviceStatus.motor?.fault_code === 'PHYSICAL_POSITION_UNKNOWN'
@@ -216,9 +217,7 @@ export default function App() {
                 ? 'Connecting to motor controller'
                 : serviceStatus.motor?.serial_connection === 'disconnected'
                   ? 'Reconnecting to motor controller'
-                  : motorReady
-                    ? 'Cabinet ready'
-                    : 'Hardware status unavailable'
+                  : 'Hardware status unavailable'
   const [recoveryQueue, setRecoveryQueue] = useState([])
   const [recoveryQueueLoading, setRecoveryQueueLoading] = useState(false)
   const [recoveryQueueError, setRecoveryQueueError] = useState('')
@@ -1771,9 +1770,12 @@ export default function App() {
                     <p>Hardware state: {motorReadinessMessage}</p>
                     {serviceStatus.motor.recovery_reason && <p>Safety status: {serviceStatus.motor.recovery_reason}</p>}
                     {serviceStatus.motor.fault_code && <p>Fault code: {serviceStatus.motor.fault_code}</p>}
-                    <p>Motor position: {motorPositionStatus(serviceStatus.motor)}</p>
                   </div>
                 )}
+                {serviceStatus.motor && <details className="nfc-diagnostics">
+                  <summary>Advanced diagnostics</summary>
+                  <p>Motor position: {motorPositionStatus(serviceStatus.motor)}</p>
+                </details>}
                 {serviceStatus.error && <details className="nfc-diagnostics">
                   <summary>Technical details</summary>
                   <p>{serviceStatus.error}</p>
@@ -1783,14 +1785,20 @@ export default function App() {
             <h3 className="status-section-title">Station status</h3>
             <div className="status-list station-status-list" aria-label="Current station status">
               {readerStations.map((station) => {
-                const session = sessions.find((item) => item.station === station && item.status === 'open')
+                const activeStations = serviceStatus?.motor?.active_stations
+                const stationConfigured = !Array.isArray(activeStations) || activeStations.includes(station)
+                const session = stationConfigured
+                  ? sessions.find((item) => item.station === station && item.status === 'open')
+                  : null
                 return (
                   <div key={station} className={`status-card station-status-card ${session ? 'is-open' : 'is-available'}`}>
                     <strong>{stationLabel(station)}</strong>
-                    <p>{session ? 'Occupied' : 'Available'}</p>
-                    <small>{session
-                      ? `${getParticipantCount(session)} participants · opened ${formatSessionTime(session.openedAt)}`
-                      : 'No active session'}</small>
+                    <p>{!stationConfigured ? 'Not configured' : session ? 'Occupied' : 'Available'}</p>
+                    <small>{!stationConfigured
+                      ? 'Inactive in the current motor profile'
+                      : session
+                        ? `${getParticipantCount(session)} participants · opened ${formatSessionTime(session.openedAt)}`
+                        : 'No active session'}</small>
                   </div>
                 )
               })}

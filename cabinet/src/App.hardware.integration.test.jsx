@@ -25,22 +25,28 @@ describe('Cabinet motor dispatch reporting', () => {
     expect(message).not.toMatch(/motor dispatched/i)
   })
 
-  it('labels relay limit activity without claiming a verified endpoint', () => {
+  it('correlates relay endpoint records with current limit input status', () => {
     expect(motorPositionStatus({
-      bench_mode: 'station2_relay_motion',
+      firmware_capability: 'RELAY_S2_MOTION_V2',
+      active_stations: ['Station 2'],
+      endpoint_stops: { 'Station 2': 'OPEN' },
       open_inputs: { 'Station 2': true },
       close_inputs: { 'Station 2': false },
-    })).toMatch(/Open limit active.*physical endpoint not verified/i)
+    })).toBe('Upper limit reached')
     expect(motorPositionStatus({
-      bench_mode: 'station2_relay_motion',
+      firmware_capability: 'RELAY_S2_MOTION_V2',
+      active_stations: ['Station 2'],
+      endpoint_stops: { 'Station 2': 'CLOSE' },
       open_inputs: { 'Station 2': false },
       close_inputs: { 'Station 2': true },
-    })).toMatch(/Closed limit active.*physical endpoint not verified/i)
+    })).toBe('Lower limit reached')
     expect(motorPositionStatus({
-      bench_mode: 'station2_relay_motion',
+      firmware_capability: 'RELAY_S2_MOTION_V2',
+      active_stations: ['Station 2'],
+      endpoint_stops: { 'Station 2': 'OPEN' },
       open_inputs: { 'Station 2': false },
       close_inputs: { 'Station 2': false },
-    })).toMatch(/Open\/Closed position not verified/i)
+    })).toBe('Physical position not verified')
   })
 
   it('distinguishes disabled, not-sent, busy, failed, dispatched, and unknown outcomes', () => {
@@ -170,7 +176,7 @@ describe('Cabinet real NFC bridge mode', () => {
         return new Response(JSON.stringify({
           service: 'ready',
           reader_connected: true,
-          motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false },
+          motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false },
         }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
@@ -284,7 +290,7 @@ describe('Cabinet real NFC bridge mode', () => {
     const fetcher = vi.fn(async (url) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
-        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false } }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         return new Response(JSON.stringify({
@@ -335,7 +341,7 @@ describe('Cabinet real NFC bridge mode', () => {
         return new Response(JSON.stringify({
           service: 'ready',
           reader_connected: true,
-          motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false },
+          motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false },
         }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
@@ -441,7 +447,7 @@ describe('Cabinet real NFC bridge mode', () => {
         return new Response(JSON.stringify({ events: [], next_cursor: after, has_more: false }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
-        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false } }), { status: 200 })
       }
       throw new Error(`Unexpected workflow retry request: ${url}`)
     })
@@ -467,6 +473,7 @@ describe('Cabinet real NFC bridge mode', () => {
           service: 'ready', reader_connected: true,
           motor: {
             mode: 'serial', actuation_enabled: false, serial_connection: 'connected',
+            communication_ready: true,
             armed: !recoveryRequired, safety_recovery_required: recoveryRequired,
             recovery_reason: recoveryRequired ? 'ESP32 session changed' : null,
             stop_latched: false, blocked_stations: {},
@@ -507,7 +514,7 @@ describe('Cabinet real NFC bridge mode', () => {
       }), { status: 200 })
       if (path.endsWith('/nfc/status')) return new Response(JSON.stringify({
         service: 'ready', reader_connected: true, motor: {
-          mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true,
+          mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true,
           safety_recovery_required: false, bench_mode: 'four_limits', close_available: true,
           stop_latched: false, limit_abort_latched: false, blocked_stations: blocked,
           endpoint_stops: Object.keys(blocked).length ? {} : { 'Station 1': 'OPEN' },
@@ -561,8 +568,10 @@ describe('Cabinet real NFC bridge mode', () => {
             mode: 'serial',
             actuation_enabled: true,
             serial_connection: 'connected',
+            communication_ready: true,
             armed: true,
             safety_recovery_required: false,
+            active_stations: ['Station 1'],
           },
         }), { status: 200 })
       }
@@ -582,10 +591,11 @@ describe('Cabinet real NFC bridge mode', () => {
     expect(screen.getByText('Motor position: Physical position not verified')).toBeTruthy()
     expect(screen.getByText('Motor controller: Serial controller')).toBeTruthy()
     expect(screen.getByText('Controller connection: connected')).toBeTruthy()
+    expect(screen.getByText('Hardware state: Controller ready')).toBeTruthy()
     expect(screen.getByText('Occupied')).toBeTruthy()
-    expect(screen.getByText('Available')).toBeTruthy()
-    expect(screen.getByText(/2 participants · opened/)).toBeTruthy()
-    expect(screen.getByText('No active session')).toBeTruthy()
+    expect(screen.getByText('Not configured')).toBeTruthy()
+    expect(screen.getByText(/2 participants.*opened/)).toBeTruthy()
+    expect(screen.getByText('Inactive in the current motor profile')).toBeTruthy()
     expect(fetcher).toHaveBeenCalledWith(
       'http://localhost:3000/nfc-bridge/nfc/status',
       expect.objectContaining({ method: 'GET' }),
@@ -596,7 +606,7 @@ describe('Cabinet real NFC bridge mode', () => {
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
-        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false } }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
@@ -670,7 +680,7 @@ describe('Cabinet real NFC bridge mode', () => {
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
-        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false } }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
@@ -741,7 +751,7 @@ describe('Cabinet real NFC bridge mode', () => {
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
-        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false } }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
@@ -815,7 +825,7 @@ describe('Cabinet real NFC bridge mode', () => {
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
-        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false } }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
@@ -1101,7 +1111,7 @@ describe('Cabinet real NFC bridge mode', () => {
     const fetcher = vi.fn(async (url, options = {}) => {
       const requestUrl = String(url)
       if (requestUrl === 'http://localhost:3000/nfc-bridge/nfc/status') {
-        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', armed: true, safety_recovery_required: false } }), { status: 200 })
+        return new Response(JSON.stringify({ service: 'ready', reader_connected: true, motor: { mode: 'serial', actuation_enabled: true, serial_connection: 'connected', communication_ready: true, armed: true, safety_recovery_required: false } }), { status: 200 })
       }
       if (requestUrl === 'http://localhost:3000/nfc-bridge/cabinet/workflow') {
         if (options.method === 'GET') {
