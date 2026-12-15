@@ -163,7 +163,7 @@ export default function CabinetStationStatus({ detailLevel = 'student', compact 
             {diagnostics.length ? diagnostics.map((station) => (
               <div key={station.station} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
                 <span className="font-semibold">{station.station}</span>
-                <span>Hardware readiness could not be verified.</span>
+                <span>Physical movement verification unavailable.</span>
               </div>
             )) : <p className="text-slate-500">No hardware diagnostic warnings were reported.</p>}
           </div>
